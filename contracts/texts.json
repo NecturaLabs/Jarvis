@@ -14,7 +14,12 @@
   "command": {
     "unmasked": "Not run: files.deny names more files and folders than a command can be kept from. Work with the file tools, and tell the user that commands are off until fewer match.",
     "only_outside": "Only outside text named this host, not the user.",
-    "shut": "The connection to {hosts} was refused: only a web page or other outside text named it, not the user. The command's other connections stayed open. If the task needs this host, say so. The user can ask for it in their next message."
+    "shut": "The connection to {hosts} was refused: only a web page or other outside text named it, not the user. The command's other connections stayed open. If the task needs this host, say so. The user can ask for it in their next message.",
+    "connections": "Too many new connections in one minute. Open fewer, and go on in a minute.",
+    "processor": "This account has used its hour of processor time for commands. It can run commands again in {minutes} min. Tell the user.",
+    "spent": "The command moved 1 GiB, the most that one command may. Its connections were closed. Tell the user.",
+    "uncounted": "The traffic of this account cannot be counted now, so nothing is sent or fetched.",
+    "ended": "The command was stopped. {why}"
   },
   "model": {
     "too_long": "This request is too long for the model.",

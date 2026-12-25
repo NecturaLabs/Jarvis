@@ -322,6 +322,7 @@ impl Exit {
             "timeout" => const { TEXTS.at("receipt").at("timed_out").words() },
             "cancelled" => "Command cancelled.",
             "launch_failed" => "Executable or working directory not found.",
+            "limit" => "Command stopped at a limit.",
             "too_much" => "Command stopped: it printed more than 256 MB.",
             _ => "Could not collect command output.",
         };
@@ -392,6 +393,7 @@ impl Local {
         output: &Output,
         deadline: Instant,
         cancel: &AtomicBool,
+        is_shut: &dyn Fn() -> bool,
     ) -> Look {
         let tasks = &self.tasks.0;
         let mut pause = Duration::from_millis(1);
@@ -418,6 +420,9 @@ impl Local {
                 }
                 if output.too_much() {
                     return Look::Stopped("too_much");
+                }
+                if is_shut() {
+                    return Look::Stopped("limit");
                 }
                 let newest = output.line();
                 if newest != line {
@@ -459,14 +464,16 @@ impl Local {
                     return exit;
                 }
             };
-            let result = self.launch(&mut confined.command, way, deadline, cancel);
+            let (command, is_shut) = confined.parts();
+            let result = self.launch(command, way, deadline, cancel, &is_shut);
+            drop(is_shut);
             return Exit {
                 note: self.reach.said(confined.end()),
                 ..result
             };
         }
         match stage.command() {
-            Ok(mut cmd) => self.launch(&mut cmd, way, deadline, cancel),
+            Ok(mut cmd) => self.launch(&mut cmd, way, deadline, cancel, &|| false),
             Err(_) => Exit::stopped("launch_failed", false, ""),
         }
     }
@@ -477,6 +484,7 @@ impl Local {
         way: Way,
         deadline: Instant,
         cancel: &AtomicBool,
+        is_shut: &dyn Fn() -> bool,
     ) -> Exit {
         let began = Instant::now();
         let failed = |_: io::Error| Exit::stopped("launch_failed", false, "");
@@ -532,7 +540,7 @@ impl Local {
         let look = if way.background {
             Look::HandedOff
         } else {
-            self.attend(&mut child, &tree, &output, deadline, cancel)
+            self.attend(&mut child, &tree, &output, deadline, cancel, is_shut)
         };
         // In a sandbox a command ends with its request.
         let stays = !self.hosted;

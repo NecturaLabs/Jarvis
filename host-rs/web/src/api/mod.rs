@@ -53,6 +53,7 @@ use tokio::{
 
 use crate::{
     door::{Call, Wanted},
+    engine::meter::Books,
     link::{Accounts, Link, Provider, Question},
     runs::{Life, Stores, engine::Engines},
     shown::Shown,
@@ -572,6 +573,19 @@ pub struct Api {
     has_workspaces: AtomicBool,
 }
 
+/// Where the traffic of commands is counted: with the account's uploads and downloads.
+struct Traffic {
+    usage: Arc<Usage>,
+    access: Arc<Access>,
+}
+
+impl Books for Traffic {
+    fn carried(&self, profile: &str, up: i64, down: i64) -> anyhow::Result<Option<String>> {
+        let is_owner = || self.access.is_owner(profile);
+        self.usage.carried(profile, (up, down), is_owner)
+    }
+}
+
 impl Api {
     pub fn new(
         accounts: Accounts,
@@ -609,6 +623,10 @@ impl Api {
         let engines = Engines::new(
             Arc::new(System::new(roots.clone())?),
             Arc::new(move |profile| owners.is_owner(profile)),
+            Arc::new(Traffic {
+                usage: Arc::clone(&usage),
+                access: Arc::clone(&access),
+            }),
         );
         Ok(Self {
             life: Life::new(Arc::clone(&link), stores, accounts.slots, engines),

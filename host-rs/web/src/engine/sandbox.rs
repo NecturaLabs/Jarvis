@@ -74,7 +74,7 @@ const GITCONFIG: &str = include_str!("../../../../contracts/sandbox/gitconfig");
 const HOSTS: &str = include_str!("../../../../contracts/sandbox/hosts");
 
 /// The engine with its commands, all together.
-pub const SCOPE: [&str; 13] = [
+const SCOPE: [&str; 14] = [
     "/usr/bin/systemd-run",
     "--user",
     "--scope",
@@ -87,8 +87,11 @@ pub const SCOPE: [&str; 13] = [
     "MemorySwapMax=0",
     "-p",
     "TasksMax=1024",
-    "--",
+    "-p",
+    "CPUWeight=20", // a game or a window of the user comes first
 ];
+/// The part of all processors that one sandbox may use, in percent.
+const PROCESSORS: usize = 75;
 /// The network too: the way out of a command leads through this server.
 pub const ISOLATED: [&str; 6] = [
     "--unshare-all",
@@ -99,6 +102,14 @@ pub const ISOLATED: [&str; 6] = [
     "ALL",
 ];
 pub const TRUST: [&str; 2] = ["/etc/ssl", "/etc/ca-certificates"];
+
+/// The start of a command that gets a group of its own, with limits for all its programs together.
+pub fn scope() -> impl Iterator<Item = String> {
+    let processors = thread::available_parallelism().map_or(1, usize::from);
+    let quota = format!("CPUQuota={}%", processors * PROCESSORS);
+    let limited = ["-p".to_owned(), quota, "--".to_owned()];
+    SCOPE.into_iter().map(str::to_owned).chain(limited)
+}
 
 /// How long the engine may take to read a line, and to end once its input did.
 const READ: Duration = Duration::from_secs(10);
@@ -189,7 +200,7 @@ impl Lent {
     /// The command that starts the engine in its own scope and sandbox.
     fn command(&self, folders: &Folders<'_>, masks: Vec<OsString>) -> Vec<OsString> {
         let mut line = Line::default();
-        line.add(SCOPE).add([BWRAP]).add(ISOLATED);
+        line.add(scope()).add([BWRAP]).add(ISOLATED);
         line.add(["--ro-bind", "/usr", "/usr"]);
         line.add(self.computer.places().iter().flat_map(Place::options));
         line.add(self.view.of(&self.computer).iter());
@@ -324,6 +335,8 @@ pub struct Engine {
     pub input: Input,
     pub output: Lines,
     pub keeper: Keeper,
+    /// Its first program, by whose group its work is counted.
+    pub pid: u32,
 }
 
 /// Where a program reads. It takes no more once a line was not written whole: the next one would be read
@@ -409,7 +422,7 @@ pub async fn start(
             Ok(child) => child,
             Err(error) => return drop(began.send(Err(error))),
         };
-        let pipes = (child.stdin.take(), child.stdout.take());
+        let pipes = (child.stdin.take(), child.stdout.take(), child.id());
         let _ = began.send(Ok(pipes));
         if let Ok(patience) = orders.recv() {
             wait(&child, patience);
@@ -419,9 +432,10 @@ pub async fn start(
         let _ = ends.send(());
     })?;
     let gone = || io::Error::other("the engine's thread ended");
-    let (input, output) = begins.await.map_err(|_| gone())??;
+    let (input, output, pid) = begins.await.map_err(|_| gone())??;
     let (input, output) = input.zip(output).ok_or_else(gone)?;
     Ok(Engine {
+        pid,
         input: Input(Some(pipe::Sender::from_owned_fd(input.into())?)),
         output: Lines {
             from: BufReader::new(pipe::Receiver::from_owned_fd(output.into())?),
@@ -532,13 +546,19 @@ impl Keeper {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::os::{fd::AsRawFd as _, unix::fs::symlink};
 
     use jarvis_system::names::text;
     use rustix::fs::{Mode, OFlags};
 
     use super::{super::usrview::lay_places, *};
+
+    /// What `{quota}` stands for in the cases: three quarters of this computer's processors.
+    pub fn quota() -> String {
+        let all = thread::available_parallelism().map_or(1, usize::from);
+        format!("CPUQuota={}%", all * 75)
+    }
 
     const CASES: &str = include_str!("../../../../contracts/cases/web_engine.json");
 
@@ -585,6 +605,7 @@ mod tests {
             let command: Vec<_> = command
                 .iter()
                 .map(|it| text(it).replace(&*text(usr.as_os_str()), "/usr"))
+                .map(|it| it.replace(&quota(), "{quota}"))
                 .collect();
             assert_eq!(json!(command), case["command"]);
             let commands = commands_file(&lent.computer.places(), |_| true);
@@ -784,6 +805,7 @@ mod tests {
             mut output,
             input,
             keeper: Keeper { orders, ended },
+            ..
         } = shell("exec sleep 60").await?;
         drop(orders);
         let ended = timeout(Duration::from_secs(15), ended).await;

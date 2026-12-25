@@ -52,6 +52,9 @@ impl Decides {
         if let Some(why) = self.no_command.filter(|_| name == RUN) {
             return no(why, "blocked");
         }
+        if let Some(why) = self.network.is_worked_out().filter(|_| name == RUN) {
+            return no(&why, "blocked");
+        }
         if let Some(why) = enough(&self.lookups, kept, name).await {
             return no(why, "blocked"); // The model need not read the user's words for this.
         }

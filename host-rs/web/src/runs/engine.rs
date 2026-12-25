@@ -37,6 +37,7 @@ use super::{
 use crate::{
     engine::{
         chat::{self, Exchange},
+        meter::{Books, Meters},
         model::{Client, Served},
         sandbox::{self, Lent, Prepared},
         shut::Shut,
@@ -309,6 +310,7 @@ impl Has {
     fn server(
         self,
         wire: Arc<dyn Wire>,
+        meters: Arc<Meters>,
         real: Option<Arc<Engine>>,
     ) -> anyhow::Result<turn::Server> {
         let [home, config, state, data] = self.folders;
@@ -330,6 +332,7 @@ impl Has {
         };
         let model = model.ok().context("no model")?;
         Ok(turn::Server {
+            meters,
             programs: Arc::new(Here {
                 is_usable: self.is_usable,
                 engine,
@@ -438,6 +441,7 @@ pub struct Engines {
     owners: Owners,
     /// The way to the web of what is not asked for in a sandbox.
     wire: Arc<dyn Wire>,
+    meters: Arc<Meters>,
     sites: OnceLock<Weak<dyn Sites>>,
     /// What Python's settings last said, and what was made of it.
     server: Mutex<Option<(String, Arc<turn::Server>)>>,
@@ -446,8 +450,9 @@ pub struct Engines {
 }
 
 impl Engines {
-    pub fn new(wire: Arc<dyn Wire>, owners: Owners) -> Self {
+    pub fn new(wire: Arc<dyn Wire>, owners: Owners, books: Arc<dyn Books>) -> Self {
         Self {
+            meters: Arc::new(Meters::new(books)),
             owners,
             wire,
             sites: OnceLock::new(),
@@ -479,7 +484,7 @@ impl Engines {
             Starting::Program(program) => Some(self.engine(program)),
             Starting::Command(..) => None,
         };
-        let server = Arc::new(read.server(self.wire.clone(), real)?);
+        let server = Arc::new(read.server(self.wire.clone(), self.meters.clone(), real)?);
         *kept = Some((has.get().to_owned(), server.clone()));
         Ok(server)
     }

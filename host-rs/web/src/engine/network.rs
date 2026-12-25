@@ -35,6 +35,7 @@ use tokio::{
 
 use super::{
     filter::{Judge, Refusal},
+    meter::{Line, Meter},
     outside::named_outside,
     sandbox::NETWORK,
 };
@@ -45,8 +46,10 @@ const ONLY_OUTSIDE: &str = SAID.at("only_outside").words();
 /// Commands run one after another; a few more may still be ending.
 const OPEN_AT_ONCE: usize = 4;
 const SEND: Duration = Duration::from_secs(10);
-/// Of one command.
-const MOST_BYTES: i64 = 128 * 1024 * 1024;
+/// Of one command, both ways.
+const MOST_BYTES: i64 = 1024 * 1024 * 1024;
+const SPENT: &str = SAID.at("spent").words();
+const ENDED: &str = SAID.at("ended").words();
 const MOST_CONNECTIONS: usize = 16;
 /// How many refused hosts the model is told of, and how much of each.
 const NAMED: usize = 3;
@@ -74,6 +77,8 @@ struct Doors {
     /// Asked before a command reaches a host. None for the owner.
     judge: Option<Arc<Judge>>,
     wire: Arc<dyn Wire>,
+    /// What all the commands of the account take.
+    meter: Arc<Meter>,
     /// Where this computer's own networks are told.
     networks: PathBuf,
     /// The command that was allowed last, until it has its way out: they run one after another.
@@ -91,6 +96,7 @@ impl Network {
         record: Arc<dyn Record>,
         judge: Option<Arc<Judge>>,
         wire: Arc<dyn Wire>,
+        meter: Arc<Meter>,
         networks: &Path,
     ) -> io::Result<Self> {
         let at = folder.join(NETWORK);
@@ -101,6 +107,7 @@ impl Network {
             record,
             judge,
             wire,
+            meter,
             networks: networks.to_owned(),
             command: Mutex::default(),
             judged: Mutex::default(),
@@ -115,6 +122,11 @@ impl Network {
     /// Says which command may run now. Only that one gets a way out, and only once.
     pub fn runs(&self, command: &str) {
         *held(&self.doors.command) = Some(command.into());
+    }
+
+    /// Why no command of the account may run now.
+    pub fn is_worked_out(&self) -> Option<String> {
+        self.doors.meter.is_worked_out()
     }
 
     /// Closes every way out, and opens no other: the request was stopped or is over.
@@ -166,6 +178,8 @@ impl Doors {
             return Ok(());
         };
         self.ask_again(&command);
+        self.meter.opens().await;
+        let metered = Arc::new(Line::new(self.meter.clone()));
         let number = self.newest.fetch_add(1, Ordering::Relaxed) + 1;
         let files = Files(["sock", "key"].map(|kind| self.folder.join(format!("{number}.{kind}"))));
         let asked = Arc::new(Asked {
@@ -180,6 +194,7 @@ impl Doors {
             bytes: MOST_BYTES,
             connections: MOST_CONNECTIONS,
             refuses: is_asked.then(|| asked.clone() as Arc<dyn Refuses>),
+            meter: Some(metered.clone()),
         };
         let [door, key] = &files.0;
         let proxy = Proxy::with(door, self.wire.clone(), &*self.networks, rules)?;
@@ -193,10 +208,22 @@ impl Doors {
             &json!({"socket": named(door), "key": named(key)}),
         )
         .await?;
-        // Nothing is said until the command is over.
-        while line.read(&mut [0; 1024]).await? > 0 {}
+        // Nothing is said until the command is over. What is said before ends it.
+        let is_over = async { while line.read(&mut [0; 1024]).await.is_ok_and(|read| read > 0) {} };
+        let ended = tokio::select! {
+            biased;
+            () = is_over => None,
+            why = self.meter.works_out() => Some(ENDED.replace("{why}", &why)),
+        };
         drop(files); // Nobody can come in any more.
-        say(&mut line, &json!({"note": asked.note()})).await
+        let limits = [
+            ended,
+            metered.refused(),
+            proxy.is_spent().then(|| SPENT.to_owned()),
+        ];
+        let notes = limits.into_iter().flatten().chain([asked.note()]);
+        let notes: Vec<_> = notes.filter(|note| !note.is_empty()).collect();
+        say(&mut line, &json!({"note": notes.join("\n")})).await
     }
 
     /// Forgets what could not be judged, so that the same command can be tried again.
@@ -335,9 +362,12 @@ pub mod tests {
     use tokio::io::{AsyncBufReadExt as _, BufReader, duplex};
 
     use super::*;
-    use crate::engine::filter::{
-        NoAnswer,
-        tests::{Says, judge},
+    use crate::engine::{
+        filter::{
+            NoAnswer,
+            tests::{Says, judge},
+        },
+        meter::tests::meters,
     };
 
     /// Sites that answer whatever they are sent.
@@ -390,6 +420,7 @@ pub mod tests {
     struct Place {
         folder: Private,
         network: Network,
+        meter: Arc<Meter>,
     }
 
     impl Place {
@@ -408,8 +439,14 @@ pub mod tests {
                 is_cut,
             });
             let at = folder.path();
-            let network = Network::open(at, record, judge, Arc::new(Net), at)?;
-            Ok(Self { folder, network })
+            let (_, meters) = meters(i64::MAX);
+            let meter = meters.of("a", false);
+            let network = Network::open(at, record, judge, Arc::new(Net), meter.clone(), at)?;
+            Ok(Self {
+                folder,
+                network,
+                meter,
+            })
         }
 
         /// The way out of a command that may run.
@@ -440,6 +477,23 @@ pub mod tests {
         place.network.shut();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(place.connects().await.is_err());
+        assert!(open.asks("one.example").await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_account_that_used_its_hour_has_its_command_ended() -> anyhow::Result<()> {
+        let place = Place::new(&[], None)?;
+        let mut open = place.command("make").await?;
+        assert_eq!(place.network.is_worked_out(), None);
+        place.meter.worked(Duration::from_secs(3600));
+        let why = place.network.is_worked_out().unwrap_or_default();
+        assert!(why.contains("60 min"), "{why}");
+        // Said while the command runs: the engine ends it for that.
+        let mut told = String::new();
+        timeout(SEND, open.line.read_line(&mut told)).await??;
+        let told: Value = serde_json::from_str(&told)?;
+        assert_eq!(told["note"], ENDED.replace("{why}", &why));
         assert!(open.asks("one.example").await.is_err());
         Ok(())
     }

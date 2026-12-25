@@ -340,6 +340,13 @@ impl Reach {
 }
 
 impl Confined {
+    /// The command itself, and what tells whether the other side has it end now.
+    pub fn parts(&mut self) -> (&mut Command, impl Fn() -> bool) {
+        let way_out = self.way_out.as_ref();
+        (&mut self.command, move || {
+            way_out.is_some_and(WayOut::is_shut)
+        })
+    }
     /// The command is over. Returns what the other side has to say about its connections.
     pub fn end(self) -> Option<String> {
         self.way_out?.close()
@@ -374,6 +381,16 @@ impl WayOut {
             key: beside("key")?,
             line,
         })
+    }
+    /// Whether the other side said something, or is gone. It does so only to end the command.
+    fn is_shut(&self) -> bool {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let mut line = [PollFd::new(self.line.get_ref(), PollFlags::IN)];
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        poll(&mut line, Some(&now)).is_ok_and(|ready| ready > 0)
     }
     fn close(mut self) -> Option<String> {
         self.line.get_ref().shutdown(Shutdown::Write).ok()?;

@@ -8,6 +8,7 @@ mod childlog;
 mod described;
 pub mod filter;
 mod lines;
+pub mod meter;
 mod network;
 mod outside;
 pub mod sandbox;

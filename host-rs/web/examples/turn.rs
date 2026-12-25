@@ -196,6 +196,15 @@ impl Wire for Sites {
     }
 }
 
+/// No account's traffic is counted here.
+struct Free;
+
+impl engine::meter::Books for Free {
+    fn carried(&self, _profile: &str, _up: i64, _down: i64) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
 /// Answers one question.
 async fn answer(
     mut stream: tokio::io::DuplexStream,
@@ -278,7 +287,11 @@ async fn answers() -> anyhow::Result<std::process::ExitCode> {
         return Ok(std::process::ExitCode::SUCCESS);
     }
     let first: First = serde_json::from_str(&first)?;
-    let engines = Engines::new(Arc::new(Sites::named()?), Arc::new(|_| Ok(true)));
+    let engines = Engines::new(
+        Arc::new(Sites::named()?),
+        Arc::new(|_| Ok(true)),
+        Arc::new(Free),
+    );
     let server = engines.server(&first.server)?;
     let line = Arc::new(Line::default());
     let inbox = Arc::new(Inbox::default());

@@ -422,6 +422,36 @@ fn a_command_reaches_the_network_only_through_its_own_way_out() {
     }
 }
 
+#[test]
+fn the_other_side_ends_a_command_and_says_why() {
+    if !sandboxes() {
+        return;
+    }
+    let mut place = Place::new();
+    let folder = place.at("network");
+    std::fs::create_dir(&folder).unwrap();
+    let control = UnixListener::bind(folder.join("control")).unwrap();
+    place.commands["network"] = json!(folder.join("control"));
+    let side = std::thread::spawn(move || {
+        let (mut line, _) = control.accept().unwrap();
+        let _way = UnixListener::bind(folder.join("0.sock")).unwrap();
+        std::fs::write(folder.join("0.key"), "jarvis:key\n").unwrap();
+        writeln!(line, "{}", json!({"socket":"0.sock","key":"0.key"})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        writeln!(line, "{}", json!({"note":"An hour is over."})).unwrap();
+        assert_eq!(line.read(&mut [0; 16]).unwrap(), 0);
+    });
+    let began = std::time::Instant::now();
+    let said = place.start().run("echo begun; sleep 30");
+    assert!(began.elapsed().as_secs() < 20);
+    assert!(
+        said.contains("stopped at a limit") && said.contains("begun"),
+        "{said}"
+    );
+    assert!(said.contains("An hour is over."), "{said}");
+    side.join().unwrap();
+}
+
 /// Run a command that this side allows with `answer`, and return what the model is told.
 fn checked(engine: &mut Engine, command: &str, answer: Value) -> String {
     engine.wants(json!({"command":command}));

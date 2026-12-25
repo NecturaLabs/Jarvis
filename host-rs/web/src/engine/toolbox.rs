@@ -12,7 +12,7 @@ use jarvis_local::layout::Place;
 use serde::Deserialize;
 
 use super::{
-    sandbox::{BWRAP, ISOLATED, Line, SCOPE, TRUST},
+    sandbox::{BWRAP, ISOLATED, Line, TRUST, scope},
     shut::WORKSPACE,
     transcript::PICTURES,
     usrview::{Computer, View},
@@ -77,7 +77,7 @@ impl Toolbox {
             }
         }
         let mut line = Line::default();
-        line.add(SCOPE).add([BWRAP]).add(ISOLATED);
+        line.add(scope()).add([BWRAP]).add(ISOLATED);
         line.add(["--share-net", "--ro-bind", "/usr", "/usr"]);
         line.add(computer.places().iter().flat_map(Place::options));
         line.add(view.of(computer).iter());
@@ -148,7 +148,10 @@ mod tests {
 
     use jarvis_model::stand::cases;
 
-    use super::{super::usrview::lay_places, *};
+    use super::{
+        super::{sandbox::tests::quota, usrview::lay_places},
+        *,
+    };
 
     fn toolbox(all: bool) -> Toolbox {
         Toolbox {
@@ -180,7 +183,7 @@ mod tests {
             let here = text(place.path().as_os_str());
             let command: Vec<_> = command
                 .iter()
-                .map(|it| text(it).replace(&here, ""))
+                .map(|it| text(it).replace(&here, "").replace(&quota(), "{quota}"))
                 .collect();
             assert_eq!(serde_json::json!(command), case["command"]);
             assert!(profile.join("state/jarvis/transcripts/pictures").is_dir());

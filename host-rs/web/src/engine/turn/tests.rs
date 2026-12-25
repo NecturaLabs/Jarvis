@@ -8,7 +8,7 @@ use jarvis_system::folder::Private;
 use tokio::sync::Notify;
 
 use super::{
-    super::{network, sandbox, shut},
+    super::{meter, network, sandbox, shut},
     *,
 };
 
@@ -176,6 +176,7 @@ impl Place {
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
             filters: folder.path().join("filters"),
+            meters: Arc::new(meter::tests::meters(i64::MAX).1),
         };
         Self {
             folder,

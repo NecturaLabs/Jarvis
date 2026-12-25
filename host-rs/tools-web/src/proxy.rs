@@ -21,7 +21,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicI64, AtomicU64, Ordering},
     },
 };
@@ -45,6 +45,8 @@ use crate::{
 
 const USER: &str = "jarvis";
 const CHUNK: usize = 64 * 1024;
+/// Bytes after which a meter is told of them. It learns of the rest at the end.
+const TOLD: i64 = 16 * 1024 * 1024;
 const LONGEST_HOST: usize = 253;
 /// What a proxy takes off a request, next to the headers that are for it alone.
 const HOP_HEADERS: [&str; 7] = [
@@ -64,6 +66,16 @@ pub trait Refuses: Send + Sync {
     fn why<'a>(&'a self, host: &'a str) -> Later<'a, Option<String>>;
 }
 
+/// Counts what goes through, for whoever pays for it. It is asked with each piece, so it answers at once.
+pub trait Meter: Send + Sync {
+    /// Why no other connection may begin now. Without a reason the one that asks is counted.
+    fn connects(&self) -> Option<String>;
+    /// So many bytes went to the sites, and so many came from them.
+    fn moved(&self, up: i64, down: i64);
+    /// Why nothing more may go through.
+    fn over(&self) -> Option<String>;
+}
+
 /// What a proxy lets through.
 pub struct Rules {
     /// In all, counted both ways.
@@ -71,11 +83,13 @@ pub struct Rules {
     /// At once.
     pub connections: usize,
     pub refuses: Option<Arc<dyn Refuses>>,
+    pub meter: Option<Arc<dyn Meter>>,
 }
 
 /// A proxy that listens until it is dropped, which ends every connection it carries.
 pub struct Proxy {
     password: String,
+    door: Weak<Door>,
     serving: JoinHandle<()>,
 }
 
@@ -92,6 +106,7 @@ impl Proxy {
             bytes,
             connections: FACTS.proxy.connections,
             refuses: None,
+            meter: None,
         };
         Self::with(at, wire, networks, rules)
     }
@@ -118,6 +133,8 @@ impl Proxy {
             left: AtomicI64::new(rules.bytes),
             connections: rules.connections,
             refuses: rules.refuses,
+            meter: rules.meter,
+            untold: Default::default(),
             lookups: Arc::new(Semaphore::new(limits.lookups)),
             turned_away: Semaphore::new(limits.lingering),
             slots: Mutex::default(),
@@ -125,8 +142,15 @@ impl Proxy {
         });
         Ok(Self {
             password,
+            door: Arc::downgrade(&door),
             serving: tokio::spawn(door.serve(listener)),
         })
+    }
+
+    /// Whether all the bytes that it lets through are used up.
+    pub fn is_spent(&self) -> bool {
+        let door = self.door.upgrade();
+        door.is_some_and(|door| door.left.load(Ordering::Relaxed) < 0)
     }
 
     /// What a program shows as its user name and password, `name:password`.
@@ -154,12 +178,28 @@ struct Door {
     left: AtomicI64,
     connections: usize,
     refuses: Option<Arc<dyn Refuses>>,
+    meter: Option<Arc<dyn Meter>>,
+    /// The bytes to the sites and from them that the meter was not told of.
+    untold: [AtomicI64; 2],
     /// Name lookups under way, those that outlive their request included.
     lookups: Arc<Semaphore>,
     /// Connections that stay open for a moment after they found no place.
     turned_away: Semaphore,
     slots: Mutex<Slots>,
     limits: &'static ProxyLimits,
+}
+
+/// Which way bytes go, as a place in `untold`.
+#[derive(Clone, Copy)]
+enum Way {
+    Up,
+    Down,
+}
+
+impl Drop for Door {
+    fn drop(&mut self) {
+        self.tells(1);
+    }
 }
 
 /// The connections being served.
@@ -358,15 +398,15 @@ impl Door {
         let ended = slot.carries(&moved);
         let send = async {
             first.is_empty()
-                || (self.spend(first.len()) && upstream.write_all(&first).await.is_ok())
+                || (self.spend(Way::Up, first.len()) && upstream.write_all(&first).await.is_ok())
         };
         if timeout(seconds(self.limits.idle_s), send).await != Ok(true) {
             return;
         }
         let ((from_client, to_client), (from_site, to_site)) = (split(client), split(upstream));
         tokio::select! {
-            () = self.carry(from_client, to_site, &moved) => {}
-            () = self.carry(from_site, to_client, &moved) => {}
+            () = self.carry(Way::Up, from_client, to_site, &moved) => {}
+            () = self.carry(Way::Down, from_site, to_client, &moved) => {}
             () = quiet_for(&moved, seconds(self.limits.idle_s)) => {}
             _ = ended => {}
         }
@@ -453,6 +493,9 @@ impl Door {
         {
             return Err(why.into());
         }
+        if let Some(why) = self.meter.as_ref().and_then(|meter| meter.connects()) {
+            return Err(why.into());
+        }
         guard::check_port(to.port).map_err(|_| "not a public web address")?;
         let turn = self.lookups.clone().try_acquire_owned();
         let turn = turn.map_err(|_| "too many names are being looked up")?;
@@ -478,14 +521,45 @@ impl Door {
         Err("the site did not answer".into())
     }
 
-    /// Takes `count` from the bytes all connections may still move.
-    fn spend(&self, count: usize) -> bool {
+    /// Takes `count` from the bytes all connections may still move. False when they may not be moved.
+    fn spend(&self, way: Way, count: usize) -> bool {
         let count = i64::try_from(count).unwrap_or(i64::MAX);
-        self.left.fetch_sub(count, Ordering::Relaxed) >= count
+        if self.left.fetch_sub(count, Ordering::Relaxed) < count {
+            return false;
+        }
+        let Some(meter) = &self.meter else {
+            return true;
+        };
+        if meter.over().is_some() {
+            return false;
+        }
+        self.untold[way as usize].fetch_add(count, Ordering::Relaxed);
+        self.tells(TOLD);
+        true
+    }
+
+    /// Tells the meter what went through, once it is at least so much.
+    fn tells(&self, least: i64) {
+        let Some(meter) = &self.meter else {
+            return;
+        };
+        let all: i64 = self
+            .untold
+            .iter()
+            .map(|it| it.load(Ordering::Relaxed))
+            .sum();
+        if all >= least {
+            let [up, down] = self
+                .untold
+                .each_ref()
+                .map(|it| it.swap(0, Ordering::Relaxed));
+            meter.moved(up, down);
+        }
     }
 
     async fn carry(
         &self,
+        way: Way,
         mut from: impl AsyncRead + Unpin,
         mut to: impl AsyncWrite + Unpin,
         moved: &Moved,
@@ -495,7 +569,7 @@ impl Door {
             let Ok(count @ 1..) = from.read(&mut chunk).await else {
                 return;
             };
-            if !self.spend(count) || to.write_all(&chunk[..count]).await.is_err() {
+            if !self.spend(way, count) || to.write_all(&chunk[..count]).await.is_err() {
                 return;
             }
             if to.flush().await.is_err() {

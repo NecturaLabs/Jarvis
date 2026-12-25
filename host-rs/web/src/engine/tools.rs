@@ -453,6 +453,7 @@ async fn run(
         input,
         output,
         keeper,
+        ..
     }: Engine,
     to_write: mpsc::UnboundedReceiver<Line>,
     closed: oneshot::Receiver<()>,

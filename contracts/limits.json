@@ -213,6 +213,10 @@
   "kept_turn": {
     "bytes": 4194304
   },
+  "command": {
+    "connections_a_minute": 300,
+    "processor_min_per_h": 60
+  },
   "look_up": {
     "bytes": 16384,
     "at_once": 8,

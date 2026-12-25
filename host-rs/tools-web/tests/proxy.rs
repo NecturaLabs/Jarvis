@@ -20,7 +20,7 @@ use std::{
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_tools_web::{
     facts::FACTS,
-    proxy::{Proxy, Refuses, Rules},
+    proxy::{Meter, Proxy, Refuses, Rules},
     wire::{Later, Opened, Secure, Wire},
 };
 use serde_json::Value;
@@ -157,6 +157,16 @@ impl Way {
     }
 
     fn with(net: Net, bytes: i64, connections: usize, refuses: Option<Arc<dyn Refuses>>) -> Self {
+        Self::metered(net, bytes, connections, refuses, None)
+    }
+
+    fn metered(
+        net: Net,
+        bytes: i64,
+        connections: usize,
+        refuses: Option<Arc<dyn Refuses>>,
+        meter: Option<Arc<dyn Meter>>,
+    ) -> Self {
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let number = MADE.fetch_add(1, Ordering::Relaxed);
         let folder =
@@ -170,6 +180,7 @@ impl Way {
             bytes,
             connections,
             refuses,
+            meter,
         };
         let proxy = Proxy::with(&folder.join("s"), net.clone(), folder.clone(), rules).unwrap();
         Self {
@@ -287,6 +298,67 @@ async fn the_next_address_is_tried_when_one_is_dead() {
     let (_client, said) = way.ask("CONNECT site.example:443 HTTP/1.1\r\n\r\n").await;
     assert!(said.starts_with("HTTP/1.1 403 "), "{said}");
     assert!(!said.contains("site.example"), "{said}");
+}
+
+/// Lets one connection begin, and so many bytes through once it was told of them.
+struct Counts(Mutex<(usize, i64, i64)>, i64);
+
+impl Meter for Counts {
+    fn connects(&self) -> Option<String> {
+        let mut now = self.0.lock().unwrap();
+        now.0 += 1;
+        (now.0 > 1).then(|| "One is enough.".to_owned())
+    }
+
+    fn moved(&self, up: i64, down: i64) {
+        let mut now = self.0.lock().unwrap();
+        *now = (now.0, now.1 + up, now.2 + down);
+    }
+
+    fn over(&self) -> Option<String> {
+        let now = self.0.lock().unwrap();
+        (now.1 + now.2 >= self.1).then(|| "That was all.".to_owned())
+    }
+}
+
+#[tokio::test]
+async fn a_meter_hears_of_all_bytes_both_ways_and_can_end_them() {
+    let metered = |site: Site, most: i64| {
+        let meter = Arc::new(Counts(Mutex::default(), most));
+        let way = Way::metered(net(site), i64::MAX, 16, None, Some(meter.clone()));
+        (way, meter)
+    };
+    let (mut way, meter) = metered(Site::Echoes, i64::MAX);
+    let mut one = way.tunnel().await;
+    one.write_all(&[b'a'; 300]).await.unwrap();
+    assert_eq!(first(&mut one).await.len(), 300);
+    let (_, said) = way.ask("CONNECT site.example:443 HTTP/1.1\r\n\r\n").await;
+    assert!(
+        said.starts_with("HTTP/1.1 403 ") && said.ends_with("One is enough."),
+        "{said}"
+    );
+    assert_eq!(*meter.0.lock().unwrap(), (2, 0, 0)); // It is told of much at once, or at the end.
+    assert!(!way.proxy.as_ref().unwrap().is_spent());
+    drop(way.proxy.take());
+    assert!(is_over(&mut one).await);
+    for _ in 0..100 {
+        if *meter.0.lock().unwrap() == (2, 300, 300) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*meter.0.lock().unwrap(), (2, 300, 300));
+
+    let much = 40 << 20;
+    let (way, meter) = metered(Site::Pours(much), 1 << 20);
+    let (mut client, _) = way.ask("GET http://site.example/ HTTP/1.1\r\n\r\n").await;
+    let mut all = 0;
+    let mut chunk = vec![0; 1 << 16];
+    while let Ok(count @ 1..) = client.read(&mut chunk).await {
+        all += count;
+    }
+    assert!(all < 20 << 20, "{all}");
+    assert!(meter.over().is_some());
 }
 
 #[tokio::test]

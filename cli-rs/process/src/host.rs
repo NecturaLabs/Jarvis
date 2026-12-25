@@ -873,7 +873,8 @@ impl Store for Program {
         Ok(*self.summarized.borrow() != jarvis_engine::conversation::digest(input))
     }
     fn record_compaction_attempt(&self, input: &str) -> Result<()> {
-        self.summarized.replace(jarvis_engine::conversation::digest(input));
+        self.summarized
+            .replace(jarvis_engine::conversation::digest(input));
         Ok(())
     }
     fn backup_for_compaction(&self) -> Result<()> {

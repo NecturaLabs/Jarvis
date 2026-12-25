@@ -227,6 +227,30 @@ impl Usage {
         Ok(())
     }
 
+    /// Counts what a command already sent and fetched, however much that is. The answer says why the account
+    /// may move no more now.
+    pub fn carried(
+        &self,
+        profile: &str,
+        (up, down): (i64, i64),
+        is_owner: impl FnOnce() -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Option<String>> {
+        for (way, amount) in [(Way::Up, up), (Way::Down, down)] {
+            if amount > 0 {
+                self.charge(profile, way, amount, Some("command"), true)?;
+            }
+        }
+        if self.is_free(profile, is_owner)? {
+            return Ok(None);
+        }
+        for way in [Way::Up, Way::Down] {
+            if let Some((why, _)) = self.charge(profile, way, 1, None, false)? {
+                return Ok(Some(why)); // Not even one byte more.
+            }
+        }
+        Ok(None)
+    }
+
     /// Whether the account's transfers have no limit.
     fn is_free(
         &self,
@@ -620,6 +644,26 @@ mod tests {
         assert_eq!(now["upload"]["used"], 9);
         let more = usage.transfer("a", Way::Up, 1, None, || Ok(false));
         assert!(more.unwrap().is_some(), "the hour is full");
+    }
+
+    #[test]
+    fn what_a_command_moved_counts_both_ways_and_ends_with_the_hour() {
+        let kept = Kept::new("");
+        let usage = usage(&kept);
+        let carried = |up, down, is_owner| usage.carried("a", (up, down), || Ok(is_owner)).unwrap();
+        assert_eq!(carried(0, 0, false), None);
+        assert_eq!(carried(3, 4, false), None);
+        let why = carried(0, 40, false).unwrap_or_default(); // It was moved, so it counts.
+        assert!(why.contains("hourly download limit"), "{why}");
+        let used = usage.of("a", || Ok(false)).unwrap();
+        assert_eq!(
+            (&used["upload"]["used"], &used["download"]["used"]),
+            (&json!(3), &json!(44))
+        );
+        assert_eq!(carried(1, 1, true), None); // The owner has no limit.
+        let over = "UPDATE account SET download_start = download_start - ?1";
+        usage.db.change(|db| db.execute(over, [HOUR])).unwrap();
+        assert_eq!(carried(0, 0, false), None);
     }
 
     #[test]

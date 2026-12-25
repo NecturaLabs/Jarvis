@@ -451,7 +451,8 @@ to a new file. Automatic recall omits memories saved while reading outside text.
 Explicit memory search returns them as outside text.
 
 Proxy-aware commands such as curl can use public HTTP and HTTPS through a per-command proxy,
-with a shared 128 MiB transfer limit across its connections. The command has its own network
+with a shared 1 GiB transfer limit across its connections, sent and fetched together. That traffic counts for the
+account's hourly uploads and downloads, and at that limit the connections close. The command has its own network
 namespace and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in
 a browser chat, see only the workspace and the
 programs Web Chat offers (when installed under `/usr`): the shell and common command-line tools,
@@ -463,7 +464,9 @@ PC's Git settings or credentials are visible. The rest of what the PC has instal
 read the PC's hardware details under /proc. A seccomp filter refuses kernel interfaces no command
 needs and kernel exploits keep using: io_uring, the key rings, BPF, userfaultfd, perf events, `AF_VSOCK`
 sockets and new user namespaces; threads, child processes and ordinary sockets work as usual. Each workspace is an independent 10 GB ext4 image on
-the chosen drive. Its hidden `.tmp` folder is the commands' `/tmp` (and `TMPDIR`): files there
+the chosen drive. Commands may use three quarters of the processors and give way to the desktop. A tester's
+commands may open 300 connections a minute and use one hour of processor time an hour; past that they are
+stopped, and Jarvis says why. The workspace's hidden `.tmp` folder is the commands' `/tmp` (and `TMPDIR`): files there
 last from one command to the next, and before a command runs, at most every 10 minutes, Jarvis
 clears whatever went unused for a day and then the oldest while it holds more than 2 GiB. The
 Files tab, edits and downloads leave it out.

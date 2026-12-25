@@ -335,6 +335,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- A command in Jarvis Web may send and fetch 1 GiB, 128 MiB before, and that traffic now counts for the account's hourly
+  uploads and downloads. Commands use at most three quarters of the processors and give way to your desktop. A
+  tester's commands may open 300 connections a minute and use one hour of processor time an hour; past a limit
+  the command is stopped, and Jarvis says why.
 - `/compact` in Jarvis Web, typed or by its button, is now done by the engine as in the terminal client: up to ten minutes,
   longer notes, checked for their headings, and your words after `/compact` come before the usual rules.
 - Jarvis Web keeps up to 4 MiB of one reply's work for the next request, 256 KiB before, and sends up to 24 MiB of them.

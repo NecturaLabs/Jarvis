@@ -67,6 +67,7 @@ use super::{
     childlog::{ChildLog, Speaker},
     described::Described,
     filter::{Judge, Refusal},
+    meter::{Clock, Meters},
     model::Client,
     network::Network,
     sandbox::{Cut, Engine, Prepared},
@@ -248,6 +249,8 @@ pub trait Programs: Send + Sync {
 /// What this server has for every request.
 pub struct Server {
     pub programs: Arc<dyn Programs>,
+    /// What the commands of each account take.
+    pub meters: Arc<Meters>,
     pub model: Arc<Client>,
     pub described: Described,
     pub limits: Limits,
@@ -640,11 +643,14 @@ impl<'a> Run<'a> {
         // The web is the owner's own: nobody judges where their requests go.
         let judge = Judge::new(calls.clone(), outside.clone());
         let judge = (!asked.is_owner).then(|| Arc::new(judge));
+        let profile = asked.profile.file_name().unwrap_or_default();
+        let meter = server.meters.of(&profile.to_string_lossy(), asked.is_owner);
         let network = Network::open(
             prepared.shared.path(),
             outside.clone(),
             judge.clone(),
             server.wire.clone(),
+            meter.clone(),
             &server.networks,
         );
         let allowed = Arc::new(self.allowed(&calls, records));
@@ -677,6 +683,7 @@ impl<'a> Run<'a> {
             ChildLog::new(of_tools).map_err(|error| workspace(&error.into()))?;
         let engine = prepared.start(said).await;
         let engine = engine.map_err(|error| workspace(&error.into()))?;
+        let clock = Clock::new(meter, engine.pid);
         let window = start::window(asked.window);
         let started = self.began();
         let client = client::Client::new(server.wire.clone(), &*server.networks);
@@ -745,6 +752,7 @@ impl<'a> Run<'a> {
         let Talk {
             engine, mut reads, ..
         } = talk;
+        drop(clock);
         let has_ended = engine.end().await;
         reads.close().await;
         log.close().await;

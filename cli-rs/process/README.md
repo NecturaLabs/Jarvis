@@ -41,7 +41,8 @@ The process connects to `network` once for each command. The other side answers 
 `{"socket": NAME, "key": NAME}`: two files beside that socket, a Unix socket that speaks HTTP proxy and its
 `user:password`. In the sandbox the usual proxy variables lead there. When the command is over, the process ends its
 side of the connection. The other side closes the way out and answers `{"note": TEXT}`. The model reads that text
-beside the command's output, or nothing if it is empty.
+beside the command's output, or nothing if it is empty. If the other side answers before the command is over, the
+process ends the command.
 
 ## The line
 

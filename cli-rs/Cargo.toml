@@ -52,4 +52,4 @@ url = "=2.5.9"
 strip = "symbols"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.7", features = ["fs", "process"] }
+rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
