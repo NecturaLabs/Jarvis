@@ -414,6 +414,25 @@ export interface PendingImage {
   url: string;
 }
 
+/** A file that goes to the workspace: with the message being written, or into the open folder. */
+export interface PendingFile {
+  localId: string;
+  /** Its own name, then the one under which the server keeps it. */
+  name: string;
+  size: number;
+  file: File;
+  /** How much of it is sent, from 0 to 1. */
+  sent: number;
+  stop: AbortController;
+  /** What the server calls it, once it has it. */
+  id?: string;
+  /** What the server left out of it. */
+  note?: string;
+  error?: string;
+  /** The server does not take it: another try gives the same answer. */
+  refused?: boolean;
+}
+
 export interface SlashCommand {
   name: string;
   about: string;

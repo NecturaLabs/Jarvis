@@ -566,12 +566,13 @@ fn look(hello: &Hello, files: &Files, read: &[u8]) -> Look {
     }
     let is_ours = from_page || all("origin") == [origin.as_bytes()];
     // One with a query is not the address that a computer sends to.
-    let is_for_computers = path == target && api::is_for_computers(path);
+    let is_sent_so = path == target || api::takes_query(path);
+    let is_for_computers = is_sent_so && api::is_for_computers(path);
     if is_post && !is_ours && !(is_for_computers && (largest.is_some() || is_bare)) {
         return Look::Say(wanted, Short::Said(StatusCode::FORBIDDEN, foreign));
     }
     let takes_query = match is_post {
-        true => api::is_form(path),
+        true => api::takes_query(path),
         false => !is_bare,
     };
     if (largest.is_none() && !is_file) || (!takes_query && path != target) {

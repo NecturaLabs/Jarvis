@@ -51,7 +51,7 @@ function chat(props: Record<string, unknown>) {
   const all = {
     home: { recent: [], onChat: noop }, profile: { name: "Example", speech: false }, assistantName: "Jarvis", messages,
     chatLoading: false, refreshingChat: false, onRetryLoad: noop, chatViewKey: 1, chatId: "a", busy: false, inputValue: "", errorText: "",
-    notice: null, onNoticeHold: noop, statusText: "", contextState: null, liveRun: null, otherRun: null, pendingImages: [], recording: false,
+    notice: null, onNoticeHold: noop, statusText: "", contextState: null, liveRun: null, otherRun: null, pendingImages: [], pendingFiles: [], onRemoveFile: noop, onRetryFile: noop, recording: false,
     slashCommands: [], responseMode: "stream", queue: { held: false, items: [] }, effort: "low", reduceMotion: true, voice: { kind: "off" }, wakePhrases: [],
     inputRef: { current: null }, onInputChange: noop, onSubmit: noop, ...props,
   } as unknown as React.ComponentProps<typeof ChatView>;

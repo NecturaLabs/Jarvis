@@ -204,16 +204,13 @@ A check that needs a shell, such as `cmd /c`, a pipe or a redirect, runs as a
 shell command and does not count as a passed check.
 
 The session keeps a record of each action. A pending action has no final receipt. An
-uncertain action may have run. These records allow retries. Jarvis checks what changed
-first to avoid doing work twice. `/compact` does not clear
-these records. For `already_recorded`, check the existing
-result. The CLI makes room for new actions by compacting older receipts automatically.
-It retains unresolved actions, protection against repeated work and the latest
-available undo per file. If those records alone fill the storage budget,
-`recovery_full` stops new actions. For
-`recovery_unavailable`, check project access and local storage. A
-`receipt_failed` command started but Jarvis could not record the result.
-Inspect changes before repeating any work.
+uncertain action may have run. After an interruption Jarvis is told to look at what changed
+first, so that it does no work twice. Nothing is refused because it was done before, and
+`/compact` does not clear these records. The CLI makes room for new actions by shortening older
+records: it keeps the newest unresolved actions and the latest available undo per file. A command runs
+also when its record cannot be saved. An edit does not, since it could not be undone: it ends with
+`recovery_unavailable`, or with `recovery_full` when the file does not fit. Check project
+access and local storage then.
 
 For multi-step work, the CLI gives Jarvis a task list. If Jarvis answers with a status update while tasks are open,
 the CLI prompts it to continue once. If Jarvis answers again without using a tool,

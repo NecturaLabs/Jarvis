@@ -1,6 +1,22 @@
 use super::Guard;
 use serde_json::{Value, json};
 
+/// It has no exit code yet, and so counted as one that failed: a true answer was sent back twice,
+/// and then said that some actions had failed.
+#[test]
+fn a_command_that_began_in_the_background_did_not_fail() {
+    let mut guard = Guard::default();
+    let serve = json!({"command":"python3 serve.py","background":true});
+    let begun = json!({"ok":true,"started":true,"exit_code":null,"task":"b1","text":"Started in the background as b1."});
+    guard.observe("run_command", &serve, &begun);
+    let check = json!({"command":"curl -s http://127.0.0.1:8099"});
+    guard.observe("run_command", &check, &json!({"ok":true,"exit_code":0}));
+    let answer =
+        "Done. I changed the heading, started the server and checked that the page shows it.";
+    assert_eq!(guard.review(answer).unwrap(), answer);
+    assert!(guard.went_well());
+}
+
 #[test]
 fn guidance_alone_cannot_support_a_completion_lead() {
     let mut guard = Guard::default();

@@ -31,6 +31,8 @@ use crate::{
     workspace::{
         self, LARGEST_FILE, LARGEST_PREVIEW, Wrong, change,
         download::{self, Download, PIECE, WORKSPACE, Walking},
+        looked::{self, Looked, NOT_CHECKED},
+        waiting,
     },
 };
 
@@ -120,7 +122,7 @@ pub(super) struct Words {
 const NEVER: (u16, &str) = (500, "");
 
 impl Words {
-    fn of(&self, wrong: &Wrong) -> Said {
+    pub(super) fn of(&self, wrong: &Wrong) -> Said {
         match wrong {
             Wrong::Stale => coded(self.stale, "stale_revision"),
             Wrong::Exists => no(self.exists),
@@ -174,7 +176,7 @@ const RENAMING: Words = Words {
     other: (404, text("rename_failed")),
 };
 const DOWNLOADING: Words = Words {
-    stale: NEVER,
+    stale: (404, text("download_failed")),
     exists: (404, text("download_failed")),
     value: (404, text("download_failed")),
     large: (413, text("download_large")),
@@ -584,9 +586,17 @@ impl Api {
         if content.len() > LARGEST_FILE {
             return Ok(shown(asked, no(TOO_LARGE)));
         }
-        let done = self.change_files(asked, profile, content.len(), &CREATING, None, |root| {
-            change::create(root, path, &content, overwrite)
-        })?;
+        let checked = match self.checked(&waiting::name(path), &content, asked.request) {
+            Ok(checked) => checked,
+            Err(refused) => return Ok(shown(asked, refused)),
+        };
+        let mut done =
+            self.change_files(asked, profile, content.len(), &CREATING, None, |root| {
+                change::create(root, path, checked.bytes(&content), overwrite)
+            })?;
+        if let Ok(done) = &mut done {
+            checked.says(done);
+        }
         Ok(changed(asked, done))
     }
 
@@ -607,10 +617,17 @@ impl Api {
         }
         let whole: String = path.nfc().collect();
         let whole = is_second.then_some((whole.as_str(), LARGEST_PREVIEW));
+        let checked = match self.checked(&waiting::name(path), &content, asked.request) {
+            Ok(checked) => checked,
+            Err(refused) => return Ok(shown(asked, refused)),
+        };
         let bytes = content.len();
-        let done = self.change_files(asked, profile, bytes, &UPDATING, whole, |root| {
-            change::update(root, path, &content, asked.words("revision"))
+        let mut done = self.change_files(asked, profile, bytes, &UPDATING, whole, |root| {
+            change::update(root, path, checked.bytes(&content), asked.words("revision"))
         })?;
+        if let Ok(done) = &mut done {
+            checked.says(done);
+        }
         Ok(changed(asked, done))
     }
 
@@ -682,6 +699,10 @@ impl Api {
             Ok(found) => found,
             Err(wrong) => return Ok(shown(asked, DOWNLOADING.of(&wrong))),
         };
+        let warns = match self.warns(asked, &found, is_zip, check == "1") {
+            Ok(warns) => warns,
+            Err(refused) => return Ok(shown(asked, refused)),
+        };
         let mut place = None;
         if found.size > LARGE_BYTES || found.files > LARGE_FILES || found.names > LARGE_NAMES {
             place = self.large.begin(profile, Duration::ZERO);
@@ -698,10 +719,48 @@ impl Api {
             return Ok(shown(asked, refused));
         }
         if asks {
-            let counted = json!({"files": found.files, "bytes": found.size});
+            let mut counted = json!({"files": found.files, "bytes": found.size});
+            if let Some(warns) = warns {
+                counted["warning"] = warns.into();
+            }
             return Ok(Said::json(StatusCode::OK, &counted));
         }
         Ok(sent(found, is_zip, (place, thread)))
+    }
+}
+
+impl Api {
+    /// A file that is no plain text is looked at before it leaves. A computer gets no program: there
+    /// it would lie outside every sandbox. Who asks for one on the page is told so, and may have it.
+    fn warns(
+        &self,
+        asked: &Asked<'_>,
+        found: &Download,
+        is_zip: bool,
+        is_asked: bool,
+    ) -> Result<Option<String>, Said> {
+        if is_zip || !(is_asked || asked.is_from_computer()) {
+            return Ok(None);
+        }
+        let looked = found.opened().map_err(|wrong| DOWNLOADING.of(&wrong))?;
+        match looked::look(&found.name, looked) {
+            Ok(Looked::Refused(why)) if asked.is_from_computer() => {
+                Err(Said::error(StatusCode::UNSUPPORTED_MEDIA_TYPE, &why))
+            }
+            Ok(Looked::Refused(_)) => {
+                let words = jarvis_contracts::TEXTS.at("kinds").at("warning").words();
+                Ok(Some(words.replace("{name}", &found.name)))
+            }
+            Ok(_) => Ok(None),
+            Err(error) => {
+                super::upload::unchecked(asked.request, &error);
+                if asked.is_from_computer() {
+                    Err(no(NOT_CHECKED))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
     }
 }
 

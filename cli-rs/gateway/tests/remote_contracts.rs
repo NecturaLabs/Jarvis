@@ -124,13 +124,8 @@ fn search(name: &str, route: &str, args: Value, ok: bool, text: &str) {
         args.clone(),
         json!({"ok":ok,"text":text}),
     );
-    let mut expected = json!({"ok":ok,"text":text,"origin":"web","acted":false,
+    let expected = json!({"ok":ok,"text":text,"origin":"web","acted":false,
         "dispatched":true,"reason":if ok {""} else {"failed"}});
-    if ok {
-        // Without the line that repeats the words of the search.
-        let (_, hits) = text.split_once(":\n").unwrap();
-        expected["gives"] = json!([hits]);
-    }
     assert_eq!(result, expected);
 }
 

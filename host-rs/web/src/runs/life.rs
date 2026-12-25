@@ -53,6 +53,7 @@ use crate::{
 
 const SAID: Json = TEXTS.at("run");
 const MAINTENANCE: &str = TEXTS.at("service").at("maintenance").words();
+const ATTACHED: &str = TEXTS.at("attachment").at("line").words();
 const LONGEST_TITLE: usize = LIMITS.at("chat").at("title_characters").whole();
 /// Turns that a chat begins by itself, one after another, before it waits for its user.
 const MOST_ALONE: u32 = LIMITS.at("command").at("turns_alone").whole() as u32;
@@ -258,7 +259,25 @@ pub fn new_id() -> anyhow::Result<String> {
 /// A chat's name until it has a better one: its first words, unless they hold a secret.
 pub fn first_title(words: &str) -> String {
     let new = TEXTS.at("chats").at("new").words();
-    let spaced: String = words
+    // Files say what a chat is about only where there are no words.
+    let (opens, closes) = ATTACHED.split_once("{path}").unwrap_or_default();
+    let named = |line: &str| {
+        let path = line.strip_prefix(opens)?.strip_suffix(closes)?;
+        Some(path.rsplit('/').next()?.to_owned())
+    };
+    let own: Vec<_> = words
+        .split('\n')
+        .filter(|line| named(line).is_none())
+        .collect();
+    let mut own = own.join("\n");
+    if crate::words::strip(&own).is_empty() {
+        own = words
+            .split('\n')
+            .filter_map(named)
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    let spaced: String = own
         .chars()
         .map(|letter| {
             if crate::words::is_space(letter) && letter != '\n' {

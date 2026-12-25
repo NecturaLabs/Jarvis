@@ -1,6 +1,6 @@
 # ADR: Keep read-only lookups free of a yes after web text, and keep SearXNG running while idle
 
-**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together carry a secret
+**Status:** accepted; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-08 (below): a search may not carry a secret, or private details after outside text; amended 2026-12-23: nor may an address the model put together carry a secret; that part withdrawn 2026-12-26: the model may open any address
 **Date:** 2026-11-21
 
 Settles the two points [ADR 0007](0007-outside-services-for-answers.md) left open to the owner. The owner
@@ -52,6 +52,18 @@ Accepted on 2026-11-21: lookups stay free of a yes, and SearXNG keeps running.
 - Revisit the lookups if Jarvis gains a fetch of an address of its own choosing, a lookup whose logs the
   page's author can read, or private data such as mail or a calendar in the conversation; the fix then is a
   spoken yes for lookups while outside text is in the conversation.
+
+## Amendment (2026-12-26): the model may open any address
+
+The owner withdrew the check of page addresses. It could not tell a secret from an ID: the address of a gist, of a share link or of a
+signed download holds a long code, and the model often puts such an address together from an ID it was told. Those are what the check refused,
+and the work stopped there.
+
+- `web_read`, `see_pictures`, `browser_open`, `open_url` and `watch_video` open what the model names, in the terminal client, in Jarvis Web
+  and by voice. The terminal client no longer keeps which addresses a chat was given.
+- **Bad, and accepted:** a page that steers the model can have it open an address with something from the conversation in it.
+- What stays: only public addresses are reached (ADR 0007), a search and a place are still checked, the network of commands in Jarvis Web still
+  asks about a host that only outside text named, and the audit log still keeps an address with a secret as a length and a digest.
 
 ## Related
 
@@ -122,6 +134,8 @@ Part numbers and lists of model numbers are ordinary searches and stay so. A que
 more than 4,000 characters, counted as a reader sees it, is refused as too long to be checked.
 
 ## Amendment (2026-12-23): the addresses of pages
+
+**Withdrawn on 2026-12-26 (below), but for what the audit log keeps.**
 
 A site sees the address that is asked of it. An address is checked in `WebOps.admit`, which `web_read`,
 `see_pictures`, `browser_open`, `open_url` and `watch_video` go through.

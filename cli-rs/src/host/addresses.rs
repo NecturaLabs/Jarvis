@@ -1,10 +1,7 @@
-//! Which web addresses the model may open here, and what it may search for (ADR 0009). The server
+//! What the model may search for (ADR 0009). The server
 //! does not know this chat, so it is decided before a request goes out.
 use super::*;
-use jarvis_outgoing::{Given, Known, place_refusal, refusal, search_refusal, spelled};
-
-/// Where a chat keeps the addresses it was given, each as a digest.
-const GIVEN: &str = "given";
+use jarvis_outgoing::{Known, place_refusal, search_refusal};
 
 /// Whether text of the web is in the chat.
 const WEB: &str = "given_web";
@@ -27,28 +24,7 @@ fn is_web(name: &str) -> bool {
     )
 }
 
-/// Whether it shows what a file, a command or a preview does.
-fn is_work(name: &str) -> bool {
-    tools::media(name)
-        || matches!(
-            name,
-            "run_command" | "read_file" | "list_files" | "search_files" | "workspace_read"
-        )
-}
-
 impl Client {
-    fn given(&self) -> Given {
-        let kept = self.session.conv.data[GIVEN].as_array();
-        Given::restored(kept.into_iter().flatten().filter_map(Value::as_str))
-    }
-
-    /// Remember the addresses in a text the model did not write.
-    pub(super) fn gave(&mut self, text: &str) {
-        let mut given = self.given();
-        given.read(text);
-        self.session.conv.data[GIVEN] = json!(given.newest());
-    }
-
     /// Whether text of the web is in the chat. One that was saved before this was kept has some
     /// when a turn or its summary read text from outside.
     pub(super) fn has_web(&mut self) -> bool {
@@ -59,36 +35,11 @@ impl Client {
         conv.data[WEB] == true
     }
 
-    /// Remember the addresses in a result. Of what the server looked up, the gateway says which
-    /// part is not the model's own words. A call that was refused tells of none, and once text of
-    /// the web is in the chat, neither does a file, a command or a preview: a page could have the
-    /// model write an address there and read it back.
-    pub(super) fn learn(&mut self, name: &str, result: &mut Value) {
-        let gives = result.as_object_mut().and_then(|all| all.remove("gives"));
-        for text in gives.iter().filter_map(Value::as_array).flatten() {
-            self.gave(text.as_str().unwrap_or_default());
-        }
-        let (ok, sent) = (result["ok"] == true, result["dispatched"] == true);
-        if is_web(name) && (ok || sent) {
+    /// Remember that text of the web came into the chat.
+    pub(super) fn learn(&mut self, name: &str, result: &Value) {
+        if is_web(name) && (result["ok"] == true || result["dispatched"] == true) {
             self.session.conv.data[WEB] = json!(true);
-        } else if is_work(name) && (ok || sent && tools::local(name)) && !self.has_web() {
-            self.gave(result["text"].as_str().unwrap_or_default());
         }
-    }
-
-    /// The arguments to read a page with, or what the model is told instead.
-    pub(super) fn page(&self, args: &Value) -> Result<Value, Value> {
-        let mut args = args.clone();
-        if let Some(address) = args["url"].as_str() {
-            let given = self.given();
-            if let Some(text) = refusal(address, &given) {
-                return Err(refused(text));
-            }
-            if given.has(address) {
-                args["url"] = json!(spelled(address));
-            }
-        }
-        Ok(args)
     }
 
     /// What the model is told instead of a search or a place that may not leave this computer.

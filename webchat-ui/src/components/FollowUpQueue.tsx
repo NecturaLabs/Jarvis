@@ -4,6 +4,7 @@ import {
   editOutcome, focusAfter, leftAlone, leftLine, queueAnnouncement, startedLine, type EditTrigger, type QueueIntent,
 } from "@/lib/queueEdit";
 import { MAX_MESSAGE_LEN } from "@/lib/api";
+import { plainWords } from "@/lib/attachments";
 import { pausedLine, queueHeading, queueLine } from "@/lib/runWords";
 import { cn } from "@/lib/utils";
 import type { QueueItem, QueueView } from "@/types";
@@ -186,8 +187,8 @@ export function FollowUpQueue({
                   className="flex min-h-8 items-start gap-1.5 border-t border-border px-3 py-1.5 first:border-t-0"
                 >
                   <CornerDownRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span dir="auto" title={text} className="line-clamp-2 min-w-0 flex-1 break-words text-start text-foreground">
-                    {text}
+                  <span dir="auto" title={plainWords(text)} className="line-clamp-2 min-w-0 flex-1 break-words text-start text-foreground">
+                    {plainWords(text)}
                   </span>
                 </li>
               ))}
@@ -236,9 +237,9 @@ export function FollowUpQueue({
                     />
                   ) : (
                     <>
-                      <span dir="auto" title={item.text} className="line-clamp-2 min-w-0 break-words text-start text-foreground">
+                      <span dir="auto" title={plainWords(item.text)} className="line-clamp-2 min-w-0 break-words text-start text-foreground">
                         {item.kind === "steer" ? <strong>Joins at the next step · </strong> : null}
-                        {item.kind === "compact" ? <strong>Compact · </strong> : null}{item.text}
+                        {item.kind === "compact" ? <strong>Compact · </strong> : null}{plainWords(item.text)}
                       </span>
                       <div className={ACTIONS}>
                         {canSend ? (
@@ -246,7 +247,7 @@ export function FollowUpQueue({
                             type="button"
                             data-queue-action="send"
                             onClick={() => leave("send", item.id)}
-                            aria-label={`Send now: ${item.text}${busy ? " (interrupt current reply)" : ""}`}
+                            aria-label={`Send now: ${plainWords(item.text)}${busy ? " (interrupt current reply)" : ""}`}
                             title={busy ? "Interrupt the current reply and send this item first" : undefined}
                             className="queue-action hit-expand-sm inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 font-semibold text-accent-text transition-colors hover:bg-hover"
                           >
@@ -258,7 +259,7 @@ export function FollowUpQueue({
                           type="button"
                           data-queue-action="edit"
                           onClick={() => onEdit(item.id)}
-                          aria-label={`Edit queued message: ${item.text}`}
+                          aria-label={`Edit queued message: ${plainWords(item.text)}`}
                           title="Edit"
                           className={ICON_BUTTON}
                         >
@@ -268,7 +269,7 @@ export function FollowUpQueue({
                           type="button"
                           data-queue-action="remove"
                           onClick={() => leave("remove", item.id)}
-                          aria-label={`Remove queued message: ${item.text}`}
+                          aria-label={`Remove queued message: ${plainWords(item.text)}`}
                           title="Remove"
                           className={ICON_BUTTON}
                         >

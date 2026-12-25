@@ -9,7 +9,7 @@ function preview(path: string, truncated = false) {
     <FilesView onArtifacts={noop} layout={{ order: "name", grid: false }} onLayoutChange={noop} dirData={null} currentPath="" loadingDir={false} selectedFile={selectedFile}
       openingFilePath="" loadingFile={false} fileError="" errorText="" canRename canEdit
       onLoadDir={noop} onOpenFile={noop} onClearMobileFile={noop} mobileDetailOpen
-      onDownload={noop} onRequestRename={noop} onUploadDocument={async () => {}}
+      onDownload={noop} onRequestRename={noop} uploads={[]} onUpload={noop} onRemoveUpload={noop} onRetryUpload={noop}
       onSaveFile={async () => {}} onAskJarvis={noop} onOpenLightbox={noop} onExpandVisual={noop} />,
   );
 }
@@ -45,7 +45,7 @@ test("folder rows show the count and combined contents, not the directory inode 
       dirData={{ path: "", entries }} currentPath="" loadingDir={false} selectedFile={null}
       openingFilePath="" loadingFile={false} fileError="" errorText="" canRename canEdit
       onLoadDir={noop} onOpenFile={noop} onClearMobileFile={noop} mobileDetailOpen={false}
-      onDownload={noop} onRequestRename={noop} onUploadDocument={async () => {}}
+      onDownload={noop} onRequestRename={noop} uploads={[]} onUpload={noop} onRemoveUpload={noop} onRetryUpload={noop}
       onSaveFile={async () => {}} onAskJarvis={noop} onOpenLightbox={noop} onExpandVisual={noop} />,
   );
   expect(html).toContain("0 files");

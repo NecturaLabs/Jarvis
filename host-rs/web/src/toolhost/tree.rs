@@ -11,7 +11,7 @@ use crate::{store::hex, workspace::revision};
 const MOST: usize = 20_000;
 const DEEPEST: usize = 48;
 /// At the top of a workspace, never files of it.
-const OF_THE_SYSTEM: [&[u8]; 2] = [b".tmp", b"lost+found"];
+const OF_THE_SYSTEM: [&[u8]; 3] = [b".tmp", b".uploads", b"lost+found"];
 /// A commit writes many objects and changes no file of the project.
 const OF_GIT: &[u8] = b".git";
 

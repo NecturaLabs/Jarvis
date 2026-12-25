@@ -96,8 +96,7 @@
       "quote": "it quotes a kept memory",
       "place": "the place was not looked up, because {why} and it would go to a public weather service. Use the name of a place alone",
       "search": "the search was not sent, because {why} and it would go to the public search engines. Search again without it",
-      "withheld": "[an address with a secret in it]",
-      "opened": "the address was not opened, because {why} and nothing in this conversation gave it exactly so"
+      "withheld": "[an address with a secret in it]"
     },
     "unseen": [
       "034F",

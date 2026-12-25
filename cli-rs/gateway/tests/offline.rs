@@ -1249,72 +1249,6 @@ fn a_read_only_login_or_link_never_starts_a_refresh() {
     assert!(Gateway::new(state.path().into()).is_err());
 }
 
-/// The client counts the addresses in `gives` as given (ADR 0009).
-#[test]
-fn a_look_up_tells_which_of_its_words_are_not_the_models_own() {
-    let hits = "1. A (site.example)\n   https://site.example/news/a\n   Words.\n2. B (b.example)\n   https://b.example/\n   Words.";
-    let ours = "1. A (site.example)\n   https://site.example/news/a\n   Words.";
-    let listed = |head: &str| json!({"ok":true,"text":format!("{head}:\n{hits}")});
-    let no_text = json!({"ok":false,"text":"This page has no readable text. Try another source."});
-    let page = "Page A (site.example):\nSee https://c.example/";
-    let query = json!({"query":"https://own.example/"});
-    let at = |url: &str| json!({"url":url});
-    let reddit = "https://www.reddit.com/r/birds/";
-    for (name, args, answers, gives) in [
-        (
-            "web_search",
-            query.clone(),
-            vec![listed("Results for 'https://own.example/'")],
-            json!([hits]),
-        ),
-        (
-            "reddit_search",
-            query.clone(),
-            vec![listed("Reddit threads for 'https://own.example/'")],
-            json!([hits]),
-        ),
-        (
-            "web_search",
-            query.clone(),
-            vec![json!({"ok":true,"text":"The search found nothing."})],
-            Value::Null,
-        ),
-        (
-            "web_search",
-            query,
-            vec![json!({"ok":false,"text":"No search for https://own.example/."})],
-            Value::Null,
-        ),
-        (
-            "web_read",
-            at("https://site.example/"),
-            vec![json!({"ok":true,"text":page})],
-            json!([page]),
-        ),
-        (
-            "web_read",
-            at("https://site.example/news"),
-            vec![
-                no_text.clone(),
-                listed("Results for 'site:site.example/news'"),
-            ],
-            json!([ours]),
-        ),
-        (
-            "web_read",
-            at(reddit),
-            vec![no_text, listed("Results for 'site:reddit.com/r/birds'")],
-            json!([hits]),
-        ),
-    ] {
-        let (server, worker) = serve(answers.len(), move |i, _, s| reply(s, answers[i].clone()));
-        let (_state, mut g) = fixture(&server, FRESH);
-        let result = g.execute(name, &args, &RUN);
-        assert_eq!(result["gives"], gives, "{name} {args}: {result}");
-        worker.join().unwrap();
-    }
-}
-
 #[test]
 fn search_fallback_avoids_private_paths_and_respects_denials_and_quotas() {
     let (server, worker) = serve(6, |i, r, s| {
@@ -1794,7 +1728,6 @@ fn sites_are_found_by_title_and_changed_at_their_current_revision() {
         shared["text"],
         "Show (folder show/dist, ID s1): public, online\n  https://jarvis.example/sites/s1/"
     );
-    assert_eq!(shared["gives"], json!(["https://jarvis.example/sites/s1/"]));
     let stale = change(json!({"action":"update","site":"show/dist"}));
     assert_eq!(stale["reason"], "stale");
     assert_eq!(stale["text"], "This site changed. Refresh before updating.");
@@ -1918,9 +1851,9 @@ fn a_report_is_sent_and_shown_as_what_it_is_made_from() {
 
 #[test]
 fn a_file_is_sent_and_fetched_as_it_is() {
-    let (server, worker) = serve(7, |i, r, s| {
+    let (server, worker) = serve(9, |i, r, s| {
         let (path, _) = r.route.split_once('?').unwrap();
-        assert_eq!(path.rsplit('/').next(), Some(["upload", "download"][i / 5]));
+        assert_eq!(path.rsplit('/').next(), Some(["upload", "download"][i / 7]));
         match i {
             0 => {
                 assert_eq!((&*r.method, &*r.raw), ("POST", &[0, 255, b'{'][..]));
@@ -1931,6 +1864,11 @@ fn a_file_is_sent_and_fetched_as_it_is() {
             2 => respond(s, 409, "", r#"{"error":"File exists."}"#),
             3 => respond(s, 422, "", r#"{"error":"Programs are not kept here."}"#),
             4 => respond(s, 500, "", ""),
+            5 => reply(
+                s,
+                json!({"path":"plans/a b.png","size":2,"note":"Left out: a.exe"}),
+            ),
+            6 => reply(s, json!({"path":"plans/a b.png","size":2})),
             _ => respond(s, 200, "", "12345"),
         }
     });
@@ -1947,6 +1885,12 @@ fn a_file_is_sent_and_fetched_as_it_is() {
         assert_eq!(said["reason"], reason, "{said}");
         assert!(said["text"].as_str().unwrap().contains(words), "{said}");
     }
+    let less = send();
+    assert_eq!(
+        (&less["ok"], &less["note"], &less["bytes"]),
+        (&json!(true), &json!("Left out: a.exe"), &json!(2))
+    );
+    assert_eq!(send()["ok"], false); // cut short, and nobody says why
     assert_eq!(g.fetch_whole("a.png", 5, &RUN).unwrap(), b"12345");
     let refused = g.fetch_whole("a.png", 4, &RUN).unwrap_err();
     assert_eq!(refused["ok"], false);

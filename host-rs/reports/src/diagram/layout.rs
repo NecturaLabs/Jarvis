@@ -587,7 +587,7 @@ impl<'a> Plan<'a> {
             let turn = used[node];
             used[node] += 1;
             // The middle first, then a little to each side of it.
-            let sign = if turn % 2 == 0 { 1.0 } else { -1.0 };
+            let sign = if turn.is_multiple_of(2) { 1.0 } else { -1.0 };
             let off = sign * f64::from(turn.div_ceil(2)) * 9.0;
             let is_last = self
                 .placed

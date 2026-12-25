@@ -37,7 +37,7 @@ impl Scratch {
     /// Opens the folder. A sandbox gets it by this handle, so a link that is put at its name later
     /// is never what it gets.
     pub fn open(&self, workspace: &Path) -> io::Result<OwnedFd> {
-        let folder = made(&Inside::root(workspace)?)?;
+        let folder = made(&Inside::root(workspace)?, TMP)?;
         if self.is_due(workspace) {
             sweep(&folder, SystemTime::now(), MOST_BYTES)?;
         }
@@ -55,25 +55,25 @@ impl Scratch {
     }
 }
 
-/// The folder, made when it is missing. Anything else at its name, such as a link that a command
+/// The folder `name` of a workspace, made when it is missing. Anything else at its name, such as a link that a command
 /// left there, is replaced and never followed.
-fn made(workspace: &Inside) -> io::Result<Inside> {
-    match workspace.step(TMP) {
+pub fn made(workspace: &Inside, name: &str) -> io::Result<Inside> {
+    match workspace.step(name) {
         Ok(folder) => return Ok(folder),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             // A command locked it.
-            let locked = workspace.handle(TMP)?;
+            let locked = workspace.handle(name)?;
             let itself = format!("/proc/self/fd/{}", locked.as_raw_fd());
             set_permissions(itself, Permissions::from_mode(0o700))?;
-            return workspace.step(TMP);
+            return workspace.step(name);
         }
-        Err(_) => match workspace.remove(TMP) {
+        Err(_) => match workspace.remove(name) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         },
     }
-    workspace.folder(TMP)
+    workspace.folder(name)
 }
 
 /// Removes what nobody changed for a day, then the oldest while there is too much. What lies at the

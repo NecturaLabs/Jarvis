@@ -1211,3 +1211,11 @@ async fn news_wait_while_another_chat_works_and_for_a_browser_that_signed_out() 
     assert_eq!(now.life.queues.view("one", CHAT)["items"], json!([]));
     assert_eq!(now.life.engines.rooms.news(&key), [news]);
 }
+
+#[test]
+fn a_chat_that_begins_with_a_file_has_the_name_of_it() {
+    let line = |name: &str| ATTACHED.replace("{path}", &format!("attachments/{name}"));
+    assert_eq!(first_title(&line("plan [2].pdf")), "plan [2].pdf");
+    let words = format!("Compare these\n\n{}", line("a.txt"));
+    assert_eq!(first_title(&words), "Compare these");
+}

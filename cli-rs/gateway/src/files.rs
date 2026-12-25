@@ -42,13 +42,19 @@ impl Gateway {
                 }
                 error
             })?;
-        let size = data.len() as u64;
-        if receipt["path"] != path || receipt["size"].as_u64() != Some(size) {
+        // An archive is kept without the programs in it, so it has another size there.
+        let left_out = receipt["note"].as_str();
+        let is_whole = receipt["size"].as_u64() == Some(data.len() as u64);
+        if receipt["path"] != path || !(is_whole || left_out.is_some()) {
             return Err(Failure::invalid());
         }
         let mut result = answer(true, "", "tool_status");
         result["path"] = json!(path);
         result["acted"] = json!(true);
+        if let Some(note) = left_out {
+            result["note"] = json!(note);
+            result["bytes"] = receipt["size"].clone();
+        }
         Ok(result)
     }
 

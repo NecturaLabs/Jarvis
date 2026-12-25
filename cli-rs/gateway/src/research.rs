@@ -111,16 +111,6 @@ impl Gateway {
                 .sent()
             })?;
         let mut result = answer(data["ok"] == true, text, "web");
-        if result["ok"] == true {
-            // A search begins with a line that repeats the words it was asked for.
-            let shown = match route {
-                SEARCH | REDDIT_SEARCH => text.split_once('\n').map(|(_, found)| found),
-                _ => Some(text),
-            };
-            if let Some(shown) = shown {
-                result["gives"] = json!([shown]);
-            }
-        }
         if data["ok"] == false && data["reason"] == "challenge" {
             result["reason"] = json!("challenge");
         }
@@ -226,11 +216,7 @@ impl Gateway {
             } else {
                 format!("{text} Search fallback failed: {snippets}")
             };
-            let mut result = answer(false, text, "web");
-            if found["ok"] == true {
-                result["gives"] = found["gives"].clone();
-            }
-            return Ok(result);
+            return Ok(answer(false, text, "web"));
         }
         if text != FAILURE.at("no_text").words()
             || reddit(&host)
@@ -308,7 +294,6 @@ impl Gateway {
             "web",
         );
         result["snippets_only"] = json!(true);
-        result["gives"] = json!([matches]);
         Ok(result)
     }
 }

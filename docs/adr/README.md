@@ -99,3 +99,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0089](0089-a-spoken-request-is-worked-out-in-rust.md) | Work out a spoken request in Rust, beside Python's microphone and voice | proposed |
 | [0090](0090-commands-run-beside-the-chat.md) | Let commands run beside the chat, and let their end begin a turn | accepted |
 | [0091](0091-commands-run-beside-a-web-chat.md) | Keep the engine of a Web chat while its commands run, and let their end begin a turn (extends 0090) | accepted |
+| [0093](0093-files-are-looked-at-before-they-are-kept.md) | Look at an uploaded file in a sandbox, and keep no programs | accepted |

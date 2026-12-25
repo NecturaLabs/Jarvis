@@ -38,13 +38,6 @@ fn line(site: &Value) -> Option<String> {
     ))
 }
 
-/// The result with the addresses of these sites. The server made them; a title or a folder may
-/// be the model's own words.
-fn giving(mut result: Value, sites: &[Value]) -> Value {
-    result["gives"] = sites.iter().map(|site| site["url"].clone()).collect();
-    result
-}
-
 /// The one site with this ID, folder or title.
 fn find<'a>(rows: &'a [Value], wanted: &str) -> Result<&'a Value> {
     for key in ["id", "path", "title"] {
@@ -97,7 +90,7 @@ impl Gateway {
             } else {
                 lines.join("\n")
             };
-            return Ok(giving(answer(true, text, "file"), &rows));
+            return Ok(answer(true, text, "file"));
         }
         let action = required(args, "action")?;
         if action == "publish" {
@@ -159,6 +152,6 @@ impl Gateway {
         let site = &done["site"];
         let text = line(site).ok_or_else(Failure::invalid)?;
         let shown = answer(true, text, "tool_status");
-        Ok(giving(shown, std::slice::from_ref(site)))
+        Ok(shown)
     }
 }

@@ -180,7 +180,12 @@ impl Inside {
 
     /// Gives a file a second name, an error where there is one already.
     pub fn link(&self, name: &str, new: &str) -> io::Result<()> {
-        Ok(linkat(&self.0, name, &self.0, new, AtFlags::empty())?)
+        self.link_to(name, self, new)
+    }
+
+    /// Gives a file a second name in another folder of the disk, an error where there is one already.
+    pub fn link_to(&self, name: &str, to: &Self, new: &str) -> io::Result<()> {
+        Ok(linkat(&self.0, name, &to.0, new, AtFlags::empty())?)
     }
 }
 

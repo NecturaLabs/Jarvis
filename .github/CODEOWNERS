@@ -19,6 +19,9 @@
 /packages/jarvis/src/jarvis/grounding.py       @Nectura
 /host-rs/agent/                                @Nectura
 /host-rs/gate/                                 @Nectura
+/host-rs/kinds/                                @Nectura
+/host-rs/web/src/workspace/looked.rs           @Nectura
+/host-rs/web/src/api/upload.rs                 @Nectura
 /host-rs/web/src/engine/                       @Nectura
 /host-rs/web/src/toolhost/                     @Nectura
 /cli-rs/grounding/                             @Nectura

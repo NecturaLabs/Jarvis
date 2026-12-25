@@ -573,7 +573,6 @@ impl Local {
         let description = format!("Edit local {label:?} ({} bytes) {reason:?}", after.len());
         normalized.as_object_mut().unwrap().remove("reason");
         let key = action_hash("write_file", &normalized);
-        self.journal.ready(Some(&key), &label)?;
         if (review || self.turn.review_automatic)
             && approve(
                 json!({"kind":"edit","text":description,"path":label,"old":old,"new":after,

@@ -4,6 +4,8 @@
 //! starts the Python server, for what only that one knows or does (`link::Question`).
 //!
 //! `jarvis-web tools` runs a request's tools for this server, in a sandbox (`toolhost`).
+//!
+//! `jarvis-web look` says what an uploaded file is, in a sandbox of its own (`workspace::looked`).
 
 mod api;
 mod door;
@@ -37,6 +39,13 @@ fn main() -> ExitCode {
     if std::env::args_os().skip(1).eq(["tools"]) {
         jarvis_program::quiet_panics("web-tools");
         return toolhost::serve();
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == workspace::looked::WORD)
+    {
+        jarvis_program::quiet_panics("web-look");
+        return workspace::looked::serve();
     }
     // What the tools have this program do in a process of its own.
     if let Some(done) = jarvis_toolbox::helped() {

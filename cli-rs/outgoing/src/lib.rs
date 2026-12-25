@@ -1,8 +1,7 @@
-//! What a look-up may carry off this PC (ADR 0009): a search, a place, and a web address.
+//! What a look-up may carry off this PC (ADR 0009): a search and a place.
 //!
-//! The model writes them, so text from a page could have it put a secret into one. An address that
-//! the conversation gave tells a site only what it knows, so it is opened as it is, and so is one on
-//! this PC. `contracts/cases/addresses.json` and `outgoing.json` hold this and `web/outgoing.py` to
+//! The model writes them, so text from a page could have it put a secret into one. It may open any
+//! address: which of them the audit log may show is told here. `contracts/cases/addresses.json` and `outgoing.json` hold this and `web/outgoing.py` to
 //! the same answers.
 #![forbid(unsafe_code)]
 
@@ -15,7 +14,7 @@ mod search;
 pub mod text;
 pub mod url;
 
-pub use address::{refusal, without_secrets};
+pub use address::without_secrets;
 pub use given::{Given, canonical, spelled};
 pub use search::{Known, hides, place_refusal, search_refusal, why};
 

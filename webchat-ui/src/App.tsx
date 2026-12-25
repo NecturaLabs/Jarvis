@@ -2,6 +2,8 @@ import { about } from "@contracts/commands.json";
 import { compaction } from "@contracts/texts.json";
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
+import { useFolderUploads } from "@/lib/useFolderUploads";
+import { MAX_FILES, TOO_MANY, NO_FOLDERS, RefusedFileError, isPicture, pendingFile, plainWords, tooLarge, upload, withFiles } from "@/lib/attachments";
 import { allowedView, type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
 import { deriveStatus } from "@/components/StatusDetails";
@@ -137,6 +139,7 @@ import type {
   MemoryItem,
   NoteItem,
   Notice,
+  PendingFile,
   PendingImage,
   Profile,
   ProfileSettingsData,
@@ -369,6 +372,11 @@ export function App() {
     target.images = typeof next === "function" ? next(target.images) : next;
     if (target === activeDraft.current) renderImages(target.images);
   }, []);
+  const [pendingFiles, renderFiles] = React.useState<PendingFile[]>([]);
+  const setPendingFiles = React.useCallback((next: PendingFile[], target = activeDraft.current) => {
+    target.files = next;
+    if (target === activeDraft.current) renderFiles(next);
+  }, []);
   const switchDraft = React.useCallback((chat?: string) => {
     const draft = drafts.open(chat);
     if (activeDraft.current === draft) return;
@@ -376,6 +384,7 @@ export function App() {
     activeDraft.current = draft;
     renderInput(draft.text);
     renderImages(draft.images);
+    renderFiles(draft.files);
   }, [drafts]);
   const [lightbox, setLightbox] = React.useState<LightboxState | null>(null);
 
@@ -1291,6 +1300,15 @@ export function App() {
 
   /** The question of who is here that has no answer yet. A newer one takes its place. */
   const asking = React.useRef<object | null>(null);
+  const folderUploads = useFolderUploads({
+    onKept: (folder) => {
+      folders.current.delete(folder);
+      if (folder === filesPath) void loadWorkspaceDir(folder);
+    },
+    onSignedOut: () => void connect(),
+  });
+  const clearUploads = folderUploads.clear;
+
   const connect = React.useCallback(async () => {
     const question = asking.current = {};
     try {
@@ -1320,6 +1338,7 @@ export function App() {
         lastFilesView.current = "files";
         setManageSite("");
         drafts.clear();
+        clearUploads();
         previews.clear();
         folders.current.clear();
         forgetPages();
@@ -1669,8 +1688,10 @@ export function App() {
   );
 
   const savingRef = React.useRef(false);
+  const [warnedDownload, setWarnedDownload] = React.useState<{ path: string; filename: string; warning: string } | null>(null);
+  /** Saves a file, or a folder as a zip. Of one that holds a program it asks first, unless `isWarned`. */
   const downloadWorkspaceItem = React.useCallback(
-    async (path: string, format: "raw" | "zip", filename: string) => {
+    async (path: string, format: "raw" | "zip", filename: string, isWarned = false) => {
       setFilesError("");
       try {
         const params = new URLSearchParams({ format });
@@ -1679,7 +1700,11 @@ export function App() {
         // Asked first, so a refusal is said here; then the browser saves it itself, whatever its size.
         const query = params.toString();
         params.set("check", "1");
-        await api(`/api/download?${params.toString()}`);
+        const { warning } = await (await api(`/api/download?${params.toString()}`)).json() as { warning?: string };
+        if (warning && !isWarned) {
+          setWarnedDownload({ path, filename, warning });
+          return;
+        }
         const link = document.createElement("a");
         link.href = `${API}/api/download?${query}`;
         link.download = filename;
@@ -1823,6 +1848,15 @@ export function App() {
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
+  const showFile = (path: string) => {
+    visit("files", path);
+    changeView("files", { view: "files", item: path, folder: path.split("/").slice(0, -1).join("/") });
+  };
+  const showFileRef = React.useRef(showFile);
+  showFileRef.current = showFile;
+  /** The same for as long as the page is open: each message has it. */
+  const openSentFile = React.useCallback((path: string) => showFileRef.current(path), []);
+
   // What the next refresh draws before the server answers.
   const known = !loading && !gateState && profile;
   React.useEffect(() => {
@@ -1953,13 +1987,42 @@ export function App() {
     }
   }, [api]);
 
-  /* --- Image Attachments ------------------------------------------------------------- */
+  /* --- Attachments ------------------------------------------------------------------- */
+
+  /** Sends a file ahead of its message, so that Send does not wait for it. */
+  const sendAhead = React.useCallback((file: PendingFile) => {
+    const { signal } = file.stop;
+    const change = (next: Partial<PendingFile>) => {
+      if (signal.aborted) return;
+      drafts.change(file.localId, next);
+      renderFiles(activeDraft.current.files);
+    };
+    change({ sent: 0, error: undefined });
+    upload(`/api/attachment?name=${encodeURIComponent(file.name)}`, file.file, { signal, onProgress: (sent) => change({ sent }) })
+      .then((kept) => change({ id: kept.file, name: kept.name ?? file.name, size: kept.size ?? file.size, note: kept.note }))
+      .catch((err) => {
+        if (signal.aborted) return;
+        if (err instanceof SessionEndedError) void connect();
+        change({ error: failureText(err, "The file couldn’t be uploaded."), refused: err instanceof RefusedFileError });
+      });
+  }, [connect, drafts]);
 
   const attachFiles = React.useCallback((files: File[], target = activeDraft.current) => {
-    if (!profile?.vision) return;
+    if (!profile?.vision && !profile?.sandbox) return;
     setErrorText("");
     for (const file of files) {
-      if (!file.size || !ALLOWED_IMAGE_TYPES.has(file.type)) {
+      if (profile.sandbox && !(profile.vision && isPicture(file, target.images.length))) {
+        const refusal = tooLarge(file);
+        if (refusal) setErrorText(`${file.name}: ${refusal}`);
+        else if (target.files.length >= MAX_FILES) {
+          setErrorText(TOO_MANY);
+          break;
+        } else {
+          const pending = pendingFile(file);
+          setPendingFiles([...target.files, pending], target);
+          sendAhead(pending);
+        }
+      } else if (!file.size || !ALLOWED_IMAGE_TYPES.has(file.type)) {
         setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
       } else if (file.size > MAX_IMAGE_BYTES) {
         setErrorText("Images must be 10 MB or smaller.");
@@ -1970,7 +2033,16 @@ export function App() {
         setPendingImages([...target.images, previewImage(file)], target);
       }
     }
-  }, [profile?.vision, setPendingImages]);
+  }, [profile?.vision, profile?.sandbox, sendAhead, setPendingFiles, setPendingImages]);
+
+  /** Take a file off the message, wherever it has got to. */
+  const removeFile = React.useCallback((localId: string) => {
+    const { files } = activeDraft.current;
+    const file = files.find((one) => one.localId === localId);
+    file?.stop.abort();
+    setPendingFiles(files.filter((one) => one !== file));
+    if (file?.id) void api("/api/attachment/remove", { file: file.id }).catch(() => {}); // it goes after a day
+  }, [api, setPendingFiles]);
 
   const uploadImage = React.useCallback(async (file: File, signal: AbortSignal) => {
     const res = await call("/api/image", {
@@ -1995,13 +2067,13 @@ export function App() {
       return;
     }
     const scope = JSON.stringify([activeSubjectRef.current, activeChatIdRef.current]);
-    const files = pendingImages.map((image) => image.file);
+    const files = [...pendingImages, ...pendingFiles].map(({ file }) => file);
     await withDeadline(keepDraft(inputRef.current?.value ?? inputValue, files, scope), 1500);
     window.location.reload();
-  }, [inputValue, pendingImages, fileDirty, artifactDirty, siteDirty, voiceDirty, changeView]);
+  }, [inputValue, pendingImages, pendingFiles, fileDirty, artifactDirty, siteDirty, voiceDirty, changeView]);
 
   // After such a reload, once the user is signed in, has agreed to the terms and no reply runs
-  // (images attach only then), the kept draft returns to the message box, the images uploaded again.
+  // (files attach only then), the kept draft returns to the message box, its files uploaded again.
   // Until then it stays kept: a sign-in page or the terms come first.
   const attachFilesRef = React.useRef(attachFiles);
   attachFilesRef.current = attachFiles;
@@ -2009,7 +2081,7 @@ export function App() {
   React.useEffect(() => {
     if (!draftRestorable(profile, busy) || draftTakenRef.current) return;
     draftTakenRef.current = true;
-    const vision = Boolean(profile?.vision);
+    const attaches = Boolean(profile?.vision || profile?.sandbox);
     const scope = JSON.stringify([activeSubjectRef.current, activeChatIdRef.current]);
     const target = activeDraft.current;
     const epoch = sessionEpochRef.current;
@@ -2020,8 +2092,8 @@ export function App() {
         if (target === activeDraft.current) renderInput(target.text);
       }
       if (!files.length) return;
-      if (vision) attachFilesRef.current(files, target);
-      else setErrorText("The images attached before the reload could not be attached again.");
+      if (attaches) attachFilesRef.current(files, target);
+      else setErrorText("The files attached before the reload could not be attached again.");
     });
   }, [profile, busy]);
 
@@ -2384,7 +2456,7 @@ export function App() {
     activeChatIdRef.current = chat;
     setActiveChatId(chat);
     setLoadedChatTitle("");
-    setChats((prev) => (prev.some((item) => item.id === chat) ? prev : [{ id: chat, title: provisionalTitle(words), unsaved: true }, ...prev]));
+    setChats((prev) => (prev.some((item) => item.id === chat) ? prev : [{ id: chat, title: provisionalTitle(plainWords(words)), unsaved: true }, ...prev]));
   }, []);
 
   /** Take what the server answered to a queued message: its chat, its queue, and the run it started. */
@@ -2419,9 +2491,9 @@ export function App() {
    * last or at index `at` (an Undo puts a removed message back where it was).
    */
   const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number, options: {
-    compact?: boolean; interrupt?: boolean; images?: string[]; previews?: PendingImage[];
+    compact?: boolean; interrupt?: boolean; images?: string[]; previews?: PendingImage[]; files?: PendingFile[];
   } = {}) => {
-    const { compact, interrupt, images, previews } = options;
+    const { compact, interrupt, images, previews, files = [] } = options;
     const draft = activeDraft.current;
     const epoch = sessionEpochRef.current;
     const speak = !compact && Boolean(profile?.speech && (speakReplies || askedAloudRef.current.has(text)));
@@ -2433,6 +2505,7 @@ export function App() {
         ...(compact ? { kind: "compact" } : {}),
         ...(interrupt ? { interrupt: true, request: target.request } : {}),
         ...(images?.length ? { images } : {}),
+        ...(files.length ? { files: files.map(({ id }) => id) } : {}),
         message: text,
         ...(at !== undefined ? { at } : {}),
         effort,
@@ -2443,7 +2516,7 @@ export function App() {
       if (!added) throw new Error("Could not queue that message. Try again.");
       if (epoch !== sessionEpochRef.current) return;
       for (const image of previews ?? []) URL.revokeObjectURL(image.url);
-      if (draft === activeDraft.current) takeAdded(added, compact ? "" : text || "[Image]");
+      if (draft === activeDraft.current) takeAdded(added, compact ? "" : withFiles(text, files) || "[Image]");
       else {
         applyQueue(added.chat, added.queue);
         void refreshRunRef.current();
@@ -2456,16 +2529,17 @@ export function App() {
         return;
       }
       if (previews?.length) setPendingImages([...previews, ...draft.images], draft);
+      if (files.length) setPendingFiles([...files, ...draft.files], draft);
       if (draft !== activeDraft.current) return restoreWords(draft, text);
       // The run it was to wait for is over: send it as a message of its own.
-      if (!interrupt && !images?.length && target.request && err instanceof Error && NO_RUN.test(err.message)) {
+      if (!interrupt && !images?.length && !files.length && target.request && err instanceof Error && NO_RUN.test(err.message)) {
         void submitOverrideRef.current?.(text);
         return;
       }
       setErrorText(failureText(err, "Could not queue that message.", unreachableWords("Your message is still in the box.")));
       restoreWords(draft, text);
     }
-  }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords, setPendingImages]);
+  }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords, setPendingFiles, setPendingImages]);
 
   /**
    * Add words to the running request, read before Jarvis's next step. Words it cannot take wait first
@@ -2753,6 +2827,13 @@ export function App() {
     const trimmed = attach ? "" : (overrideText !== undefined ? overrideText : inputValue).trim();
     if (!attach && (chatLoading || chatFailure)) return;
     const attached = attach || overrideText !== undefined ? [] : pendingImages;
+    const files = attach || overrideText !== undefined ? [] : pendingFiles;
+    const unsent = files.find(({ id }) => !id);
+    if (unsent) {
+      if (files.some(({ error }) => error)) setErrorText("A file isn’t uploaded. Remove it or try again.");
+      else showNotice("Your files are still uploading. Send again when they’re there.");
+      return;
+    }
     if (attached.length && !imageIds.length) {
       const request = new ImageSend(draft);
       const epoch = sessionEpochRef.current;
@@ -2761,11 +2842,11 @@ export function App() {
       setImageSend(current => current ?? { request, epoch, action, interruptRequest });
       return;
     }
-    if (!attach && !trimmed && !attached.length) return;
+    if (!attach && !trimmed && !attached.length && !files.length) return;
     // The next action replaces what the notice line said about the last one.
     if (!attach) showNotice("");
     const isSlashCommand =
-      Boolean(trimmed) && !attached.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n");
+      Boolean(trimmed) && !attached.length && !files.length && /^\/[a-z?]+(?:\s.*)?$/i.test(trimmed) && !trimmed.includes("\n");
 
     // A request runs from its send until its reply's text is done (`requestIdRef`), which can be
     // before this render's `busy` says so. Jarvis may also work in another chat of the profile:
@@ -2785,8 +2866,9 @@ export function App() {
       if (route === "command") await runSlashCommand(trimmed);
       else if (route === "queue" || route === "interrupt") {
         if (attached.length) setPendingImages([]);
+        if (files.length) setPendingFiles([]);
         void queueWords(trimmed, { chat: here, request: elsewhere ? undefined : requestIdRef.current }, undefined, {
-          interrupt: route === "interrupt", images: imageIds, previews: attached,
+          interrupt: route === "interrupt", images: imageIds, previews: attached, files,
         });
       }
       else void steerReply(trimmed);
@@ -2804,7 +2886,7 @@ export function App() {
     requestIdRef.current = reqId;
     const driver: Driver = {
       chat: attach?.chat ?? activeChatIdRef.current,
-      words: attach?.words ?? trimmed,
+      words: attach?.words ?? withFiles(trimmed, files),
       sent: messageSentAt(attach),
       attached: Boolean(attach),
       superseded: false,
@@ -2819,6 +2901,7 @@ export function App() {
     if (!attach && overrideText === undefined) {
       setInputValue("");
       setPendingImages([]);
+      setPendingFiles([]);
     }
     if (attach) setRunInfo({ chat: attach.chat, title: attach.title, started_at: attach.startedAt });
     else if (activeChatIdRef.current) {
@@ -2894,6 +2977,7 @@ export function App() {
     let doneRequest: string | undefined;
     let doneText = "";
     let imagesTaken = false;
+    let filesTaken = false;
     let streamedAudioChunks = 0;
     const pieces = new SpeechPieces();
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
@@ -3025,6 +3109,7 @@ export function App() {
             timezone: timeZone(),
             ...(wantStreamSpeak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
             ...(imageIds.length ? { images: imageIds } : {}),
+            ...(files.length ? { files: files.map(({ id }) => id) } : {}),
           }, driver.abort.signal);
       reached = true;
 
@@ -3045,6 +3130,12 @@ export function App() {
             if (!priorChat && isSameView()) replaceChatId(event.chat);
           }
           if (event.title) startedTitle = event.title;
+          // Only the server knows under which names it kept the files.
+          filesTaken = files.length > 0;
+          if (showsRequest && event.message && event.message !== driver.words) {
+            const content = driver.words = event.message;
+            if (isSameView()) setMessages((prev) => prev.map((m) => (m.id === userMsgId ? { ...m, content } : m)));
+          }
           startedAtMs = event.started_at * 1000;
           if (event.request) requestIdRef.current = followedRequest = event.request;
           // The page made up an id for a run it joined unnamed: the reply takes its real name, which a reload gives it too.
@@ -3336,14 +3427,16 @@ export function App() {
             }
           } else if (busyChat && !attached.length) {
             // Jarvis works in another chat: the message waits in the server's queue and sends when that run ends.
-            void queueWords(trimmed, { chat: priorChat });
+            void queueWords(trimmed, { chat: priorChat }, undefined, { files });
           } else {
+            const words = filesTaken ? driver.words : trimmed;
+            if (!filesTaken && files.length) setPendingFiles([...files, ...draft.files], draft);
             // The request is gone, and with it the steers it took: all of the words go back to the box.
             if (!draft.text && !followsOn) {
-              restoreWords(draft, [trimmed, ...takenSteers.map((note) => note.text)].join("\n\n"));
+              restoreWords(draft, [words, ...takenSteers.map((note) => note.text)].join("\n\n"));
               restoredByStop = end === "stopped";
-            } else if (trimmed) {
-              addSystemNote(end === "stopped" ? "Stopped request" : "Unsent request", trimmed);
+            } else if (words) {
+              addSystemNote(end === "stopped" ? "Stopped request" : "Unsent request", words);
             }
           }
           if (attached.length && !imagesTaken) {
@@ -3401,6 +3494,7 @@ export function App() {
     chatLoading,
     chatFailure,
     pendingImages,
+    pendingFiles,
     runSlashCommand,
     addSystemNote,
     assistantName,
@@ -3658,7 +3752,7 @@ export function App() {
       const text = typeof res.item?.text === "string" ? res.item.text : "";
       const images = res.item?.images;
       if (!text && !images?.length) return;
-      showNotice(removedNotice(text || "[Image]"), () => {
+      showNotice(removedNotice(plainWords(text) || "[Image]"), () => {
         if (epoch !== sessionEpochRef.current) return;
         showNotice("");
         void queueWords(text, { chat }, Math.max(at, 0), { compact, images }).then(() => inputRef.current?.focus());
@@ -3884,6 +3978,7 @@ export function App() {
               onOpenOtherRun={() => otherRun && void openChat(otherRun.chat, true)}
               onStopOtherRun={() => void stopOtherRun()}
               pendingImages={pendingImages}
+              pendingFiles={pendingFiles}
               recording={recording}
               playingTurn={playingTurn}
               loadingTurn={loadingTurn}
@@ -3914,7 +4009,16 @@ export function App() {
               onSaveQueued={saveQueued}
               onSendQueued={(id) => void sendQueued(id)}
               onNewChat={startNewChat}
-              onAttachFiles={attachFiles}
+              onAttachFiles={(files, hasFolder) => {
+                attachFiles(files);
+                if (hasFolder) setErrorText(NO_FOLDERS);
+              }}
+              onRemoveFile={removeFile}
+              onRetryFile={(localId) => {
+                const file = activeDraft.current.files.find((one) => one.localId === localId);
+                if (file) sendAhead(file);
+              }}
+              onOpenFile={profile.sandbox ? openSentFile : undefined}
               onRemoveImage={removeImage}
               onToggleMic={() => void toggleMic()}
               voice={voice}
@@ -4000,14 +4104,11 @@ export function App() {
               setRenameError("");
               setRenamingFile(file);
             }}
-            onUploadDocument={async (body) => {
-              const epoch = sessionEpochRef.current;
-              const current = filesDirReqRef.current;
-              await api("/api/files/create", body);
-              if (epoch === sessionEpochRef.current && current === filesDirReqRef.current) {
-                await loadWorkspaceDir(filesPath);
-              }
-            }}
+            uploads={folderUploads.files}
+            uploaded={folderUploads.said}
+            onUpload={(files) => folderUploads.add(files, filesPath)}
+            onRemoveUpload={folderUploads.remove}
+            onRetryUpload={folderUploads.retry}
             onSaveFile={async (file, content) => {
               const epoch = sessionEpochRef.current;
               const request = fileReadReqRef.current;
@@ -4151,6 +4252,19 @@ export function App() {
           forgetDeviceCode();
         }}
       />
+      {warnedDownload ? (
+        <WorkspaceActionDialog
+          title="Download a program?"
+          description={warnedDownload.warning}
+          confirmLabel="Download"
+          onCancel={() => setWarnedDownload(null)}
+          onConfirm={() => {
+            const { path, filename } = warnedDownload;
+            setWarnedDownload(null);
+            void downloadWorkspaceItem(path, "raw", filename, true);
+          }}
+        />
+      ) : null}
       {pendingFolder ? (
         <WorkspaceActionDialog
           title="Discard file edits?"

@@ -11,7 +11,7 @@ import { BidiText } from "@/components/BidiText";
 import { langFromPath, prettyLang } from "@/markdown/highlight";
 import type { WorkspaceEntry } from "@/types";
 
-function describe(entry: WorkspaceEntry) {
+export function describe(entry: WorkspaceEntry) {
   if (entry.kind === "dir" && entry.path === "artifacts") return { icon: FolderOpen, type: "Saved work" };
   if (entry.kind === "dir") return { icon: Folder, type: "Folder" };
   const ext = entry.name.split(".").pop()?.toLowerCase();

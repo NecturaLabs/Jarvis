@@ -515,7 +515,7 @@ impl Local {
             "commands":self.turn.command_stop})
     }
     /// The request goes on after a restart. Only the user's cancel makes the next one start with
-    /// care, and only then is an action that succeeded before refused as a repeat.
+    /// care.
     pub fn go_on(&mut self, recovering: bool) {
         self.journal.go_on(recovering);
     }
@@ -722,19 +722,11 @@ impl Local {
         if name == "write_file" && (outcome == "denied" || reason == "review_required") {
             self.turn.edit_denied = true;
         }
-        let terminal = name == "run_command"
-            && matches!(
-                reason.as_str(),
-                "credential_input"
-                    | "unresolved_action"
-                    | "already_recorded"
-                    | "receipt_failed"
-                    | "recovery_full"
-                    | "recovery_unavailable"
-                    | "audit_unavailable"
-                    | "cancelled"
-            );
-        if terminal || name == "run_command" && outcome == "denied" {
+        let terminal =
+            name == "run_command" && matches!(reason.as_str(), "audit_unavailable" | "cancelled");
+        // What the user refused stops commands for this request. What a rule refused is that one alone.
+        let by_rule = matches!(reason.as_str(), "outside_target" | "read_only");
+        if terminal || name == "run_command" && outcome == "denied" && !by_rule {
             self.turn.command_stop = true;
         }
         let op = if TOOLS.contains(&name) { name } else { "other" };
@@ -771,13 +763,6 @@ impl Local {
         out["command_mode"] = json!(mode);
         out["ends"] = json!(terminal);
         out["checks"] = json!(self.journal.checks());
-        if terminal && !started {
-            let kind = if mode == "check" { "Check" } else { "Command" };
-            out["text"] = json!(format!(
-                "{kind} not started. {} No automatic retry is scheduled.",
-                out["text"].as_str().unwrap_or_default()
-            ));
-        }
         let text = out["text"].as_str().unwrap_or_default();
         let mut model = match out["origin"].as_str() {
             Some(origin @ ("file" | "shell")) => {

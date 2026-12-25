@@ -58,10 +58,17 @@ pub(super) fn wordless() -> String {
     words.replace("{most}", &grouped(LONGEST))
 }
 
+/// Whether files go with a message, which says enough then.
+fn has_files(body: &Map<String, Value>) -> bool {
+    let files = body.get("files").and_then(Value::as_array);
+    files.is_some_and(|files| !files.is_empty())
+}
+
 /// What someone typed, without the space around it.
 pub(super) fn typed(body: &Map<String, Value>) -> Option<&str> {
     let words = body.get("message")?.as_str()?;
-    let is_fine = !strip(words).is_empty() && words.chars().count() <= LONGEST;
+    let has_words = !strip(words).is_empty() || has_files(body);
+    let is_fine = has_words && words.chars().count() <= LONGEST;
     is_fine.then(|| strip(words))
 }
 
@@ -110,9 +117,9 @@ pub(super) fn wish(
         return wrong(MESSAGE.at("no_pictures"));
     }
     let words = body.get("message").and_then(Value::as_str);
-    let words = words.filter(|words| {
-        words.chars().count() <= LONGEST && !(strip(words).is_empty() && images.is_empty())
-    });
+    let has_more = !images.is_empty() || has_files(body);
+    let words = words
+        .filter(|words| words.chars().count() <= LONGEST && (has_more || !strip(words).is_empty()));
     let Some(words) = words else {
         return Ok(Err(wordless()));
     };
@@ -208,6 +215,10 @@ impl Api {
             refused("busy");
             return Ok(failed(RUN.at("busy")));
         };
+        let attached = match self.attaches(&asked.body, &user.profile)? {
+            Ok(attached) => attached,
+            Err(said) => return Ok(only(event("error", json!({"error": said.words()})))),
+        };
         let is_known = !wish.chat.is_empty();
         let chat = if is_known { wish.chat } else { new_id()? };
         let started = Handle::current().block_on(self.life.start(Send {
@@ -216,7 +227,7 @@ impl Api {
             request: request.to_owned(),
             chat,
             is_known,
-            words: wish.words,
+            words: attached.below(&wish.words),
             clip: wish.clip,
             images: wish.images,
             speak: wish.speak,
@@ -228,6 +239,7 @@ impl Api {
         }));
         Ok(match started {
             Ok((_, page)) => {
+                attached.sent();
                 let is_told = asked.body.get("announce") == Some(&Value::Bool(true));
                 self.follows(asked, user, page, is_told, place)
             }

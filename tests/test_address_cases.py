@@ -1,7 +1,7 @@
-"""Which addresses a look-up may open: the shared cases, for what Python keeps and logs.
+"""Which addresses hold a secret: the shared cases, for what Python keeps and logs.
 
-The program decides (`cli-rs/outgoing` runs the same cases). Python tells it which addresses the
-conversation gave, and keeps out of the audit log each that is refused.
+Any address may be opened. The audit log keeps none that holds a secret, unless the conversation
+gave it (`cli-rs/outgoing` runs the same cases).
 
 `contracts/cases/addresses.json` holds them. `given` are addresses that a search or a page gave,
 `read` texts of pages, files and commands, `words` the user's own, and `earlier` theirs of the

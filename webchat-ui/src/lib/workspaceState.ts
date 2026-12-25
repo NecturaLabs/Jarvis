@@ -1,4 +1,4 @@
-import type { ActiveView, PendingImage, Profile } from "@/types";
+import type { ActiveView, PendingFile, PendingImage, Profile } from "@/types";
 
 const destinations: ActiveView[] = ["chat", "files", "artifacts", "sites", "memory", "voices", "usage", "install", "whitelist"];
 
@@ -47,6 +47,7 @@ export interface Draft {
   clip?: string;
   text: string;
   images: PendingImage[];
+  files: PendingFile[];
 }
 
 /** Upload callbacks retain the same draft object even after switching chats. */
@@ -56,7 +57,7 @@ export class ChatDrafts {
   open(chat?: string): Draft {
     let entry = this.entries.get(chat);
     if (!entry) {
-      entry = { text: "", images: [] };
+      entry = { text: "", images: [], files: [] };
       this.entries.set(chat, entry);
     }
     return entry;
@@ -72,9 +73,10 @@ export class ChatDrafts {
     const entry = this.entries.get(chat);
     if (!entry) return;
     const fresh = this.entries.get(undefined);
-    if (fresh && fresh !== entry && (fresh.text || fresh.images.length)) {
+    if (fresh && fresh !== entry && (fresh.text || fresh.images.length || fresh.files.length)) {
       this.restore(fresh, entry.text);
       fresh.images = [...entry.images, ...fresh.images];
+      fresh.files = [...entry.files, ...fresh.files];
     } else {
       this.entries.set(undefined, entry);
     }
@@ -85,7 +87,16 @@ export class ChatDrafts {
     if (text) target.text = target.text.trim() ? `${text}\n\n${target.text}` : text;
   }
 
+  /** Notes how a file fares, in whichever draft holds it by now. */
+  change(localId: string, next: Partial<PendingFile>) {
+    for (const entry of this.entries.values()) {
+      if (!entry.files.some((file) => file.localId === localId)) continue;
+      entry.files = entry.files.map((file) => file.localId === localId ? { ...file, ...next } : file);
+    }
+  }
+
   remove(chat?: string) {
+    for (const file of this.entries.get(chat)?.files ?? []) file.stop.abort();
     for (const image of this.entries.get(chat)?.images ?? []) URL.revokeObjectURL(image.url);
     this.entries.delete(chat);
   }
@@ -104,16 +115,18 @@ export function previewImage(file: File): PendingImage {
 export class ImageSend {
   private readonly text: string;
   private readonly images: PendingImage[];
+  private readonly files: PendingFile[];
   private readonly controller = new AbortController();
 
   constructor(private readonly draft: Draft) {
     this.text = draft.text;
     this.images = draft.images;
+    this.files = draft.files;
   }
 
   matches(current: Draft) {
     return !this.controller.signal.aborted && current === this.draft &&
-      current.text === this.text && current.images === this.images;
+      current.text === this.text && current.images === this.images && current.files === this.files;
   }
 
   cancel() {

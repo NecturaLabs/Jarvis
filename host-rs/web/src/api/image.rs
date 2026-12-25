@@ -11,7 +11,7 @@ use std::{
 use bytes::Bytes;
 use http::StatusCode;
 use jarvis_contracts::{CHOICES, Json, TEXTS};
-use jarvis_pictures::{self as pictures, PICTURE};
+use jarvis_pictures::PICTURE;
 use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, json};
 use tokio::task::spawn_blocking;
@@ -22,6 +22,7 @@ use crate::{
     link::Question,
     runs,
     store::usage::Way,
+    workspace::looked::{self, NOT_CHECKED},
 };
 
 pub const PATH: &str = "/api/image";
@@ -45,9 +46,18 @@ pub fn not_whole(is_slow: bool) -> Said {
     }
 }
 
-/// Who sends pictures now, and who did lately.
-#[derive(Default)]
-pub struct Uploads(Mutex<Lately>);
+/// Who sends files now, and who did lately.
+pub struct Uploads {
+    lately: Mutex<Lately>,
+    /// How many an account may send within a while.
+    most: usize,
+}
+
+impl Default for Uploads {
+    fn default() -> Self {
+        Self::new(MOST)
+    }
+}
 
 #[derive(Default)]
 struct Lately {
@@ -62,12 +72,19 @@ pub struct Upload {
 }
 
 impl Uploads {
+    pub fn new(most: usize) -> Self {
+        Self {
+            lately: Mutex::default(),
+            most,
+        }
+    }
+
     fn lately(&self) -> MutexGuard<'_, Lately> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lately.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Lets an account send one more, or names why not.
-    fn admit(self: &Arc<Self>, account: &str, now: Instant) -> Result<Upload, &'static str> {
+    pub fn admit(self: &Arc<Self>, account: &str, now: Instant) -> Result<Upload, &'static str> {
         let mut lately = self.lately();
         if lately.under_way.contains(account) {
             return Err("busy");
@@ -80,7 +97,7 @@ impl Uploads {
             !began.is_empty()
         });
         let began = lately.began.entry(account.to_owned()).or_default();
-        if began.len() >= MOST {
+        if began.len() >= self.most {
             return Err("often");
         }
         began.push_back(now);
@@ -186,13 +203,12 @@ impl Api {
         if let Some(refused) = self.meter_of("web", account, Way::Up, body.len() as i64, true)? {
             return Ok(refused);
         }
-        let picture = match pictures::prepare(body) {
-            Ok(picture) => picture,
-            Err(wrong) => {
-                return Ok(Said::error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    &wrong.words(),
-                ));
+        let picture = match looked::picture(body) {
+            Ok(Ok(picture)) => picture,
+            Ok(Err(why)) => return Ok(Said::error(StatusCode::UNPROCESSABLE_ENTITY, &why)),
+            Err(error) => {
+                super::upload::unchecked(request, &error);
+                return Ok(super::files::no(NOT_CHECKED));
             }
         };
         Ok(match runs::keep(self.life.root(), account, &picture) {

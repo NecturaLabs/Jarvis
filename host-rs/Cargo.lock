@@ -1160,6 +1160,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-kinds"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "jarvis-contracts",
+ "tar",
+ "zip",
+]
+
+[[package]]
 name = "jarvis-line"
 version = "0.1.0"
 dependencies = [
@@ -1738,6 +1748,7 @@ dependencies = [
  "jarvis-engine",
  "jarvis-filter",
  "jarvis-gate",
+ "jarvis-kinds",
  "jarvis-local",
  "jarvis-logs",
  "jarvis-memory",

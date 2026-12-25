@@ -1,4 +1,5 @@
-//! Private, bounded write-ahead receipts. A missing final receipt never permits a replay.
+//! Private, bounded write-ahead receipts of what was changed here, with what an edit can go back to.
+//! They tell what an interruption left open. They refuse nothing that was done before.
 use crate::storage::{self, Dir, absent};
 use crate::{Error, Local, Result, digest, now, valid_digest};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,9 @@ use std::path::{Path, PathBuf};
 const MAX_STATE: usize = 512 * 1024;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_AGE: f64 = 86400.0;
+const ACTIONS: usize = 128;
+/// Unconfirmed actions that stay in a shortened record, the newest.
+const PENDING: usize = 32;
 const TASK: &str = "task.json";
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -53,8 +57,6 @@ struct Ledger {
     snapshot: serde_json::Map<String, Value>,
     #[serde(default)]
     recovering: bool,
-    #[serde(default)]
-    recorded: BTreeSet<String>,
     #[serde(default)]
     undo: BTreeMap<String, Undo>,
 }
@@ -113,9 +115,8 @@ impl Ledger {
     fn validate(&self, project: &str, folder: &str) -> bool {
         matches!(self.version, 1 | 2)
             && (self.project == project || self.folder == folder)
-            && self.actions.len() <= 128
+            && self.actions.len() <= ACTIONS
             && self.checks.len() <= 64
-            && self.recorded.iter().all(|s| valid_digest(s))
             && self.undo.iter().all(|(k, v)| v.path == *k && v.valid())
             && self.actions.iter().all(|a| {
                 let i = &a.item;
@@ -142,7 +143,6 @@ impl Ledger {
             if action.item.pending() {
                 recent.push(action);
             } else if action.item.status == "ok" {
-                self.recorded.insert(digest(action.key));
                 let path = action.item.path.clone();
                 self.undo.remove(&path);
                 if action.item.valid() {
@@ -150,6 +150,7 @@ impl Ledger {
                 }
             }
         }
+        recent.drain(..recent.len().saturating_sub(PENDING));
         if let Some(last) = last {
             if last.item.status == "ok" {
                 self.undo.remove(&last.item.path);
@@ -196,7 +197,7 @@ impl Journal {
             .map(|(b, _)| b);
         let mut data = if let Some(raw) = &bytes {
             let raw: Value = serde_json::from_slice(raw).map_err(|_| "Invalid recovery record.")?;
-            if raw["version"] == 2 && (!raw["recorded"].is_array() || !raw["undo"].is_object()) {
+            if raw["version"] == 2 && !raw["undo"].is_object() {
                 return Err("Invalid recovery history.".into());
             }
             let mut data: Ledger =
@@ -209,7 +210,6 @@ impl Journal {
             (data.project, data.folder) = (project, folder);
             if data.version == 1 {
                 data.undo.clear();
-                data.recorded.clear();
                 data.version = 2;
             }
             data.recovering |=
@@ -224,7 +224,6 @@ impl Journal {
                 checks: BTreeMap::new(),
                 snapshot: Default::default(),
                 recovering: false,
-                recorded: BTreeSet::new(),
                 undo: BTreeMap::new(),
             }
         };
@@ -236,34 +235,6 @@ impl Journal {
             saved: bytes.map(digest),
             data,
         })
-    }
-
-    pub fn ready(&self, key: Option<&str>, _path: &str) -> Result<()> {
-        if let Some(key) = key
-            && self.data.recovering
-            && (self.data.recorded.contains(&digest(key))
-                || self
-                    .data
-                    .actions
-                    .iter()
-                    .any(|a| a.item.status == "ok" && a.key == key))
-        {
-            return Err(Error::blocked(
-                "already_recorded",
-                "Already recorded. Inspect the current result instead of repeating it.",
-            ));
-        }
-        if self
-            .data
-            .actions
-            .iter()
-            .filter(|a| a.item.pending())
-            .count()
-            >= 128
-        {
-            return Err(full());
-        }
-        Ok(())
     }
 
     fn save(&mut self, blob: Option<&[u8]>) -> Result<()> {
@@ -300,7 +271,7 @@ impl Journal {
             .map_or(0, <[u8]>::len);
         let mut encoded = serde_json::to_vec(&proposed).map_err(|_| unavailable())?;
         let mut remove = vec![];
-        if proposed.actions.len() > 128
+        if proposed.actions.len() > ACTIONS
             || encoded.len() > MAX_STATE
             || used + MAX_STATE + extra > MAX_BYTES
         {
@@ -321,7 +292,7 @@ impl Journal {
                 }
             }
             encoded = serde_json::to_vec(&proposed).map_err(|_| unavailable())?;
-            if proposed.actions.len() > 128
+            if proposed.actions.len() > ACTIONS
                 || encoded.len() > MAX_STATE
                 || used + MAX_STATE + extra > MAX_BYTES
             {
@@ -349,7 +320,6 @@ impl Journal {
         before: Option<&[u8]>,
         after: Option<&[u8]>,
     ) -> Result<()> {
-        self.ready(Some(key), path)?;
         let previous = self.data.clone();
         // A crash can also happen after the tool finishes but before the reply.
         self.data
@@ -379,6 +349,12 @@ impl Journal {
         Ok(())
     }
 
+    /// The same for a command, which has nothing to go back to. It runs also where no record can be
+    /// kept: false says so.
+    pub fn begin_command(&mut self, key: &str) -> bool {
+        self.begin("run_command", key, "", None, None).is_ok()
+    }
+
     pub fn finish(&mut self, status: &str, changed: &[String], incomplete: bool) -> Result<()> {
         let action = self.data.actions.last_mut().ok_or_else(unavailable)?;
         action.item.status = status.into();
@@ -386,7 +362,11 @@ impl Journal {
         action.incomplete = incomplete;
         if self.save(None).is_err() {
             self.invalidate();
-            self.data.actions.last_mut().unwrap().item.status = "uncertain".into();
+            // How a command ended is known all the same. An edit that nothing tells of is not.
+            let last = self.data.actions.last_mut().unwrap();
+            if last.op != "run_command" {
+                last.item.status = "uncertain".into();
+            }
             return Err(Error::blocked(
                 "receipt_failed",
                 "Could not record the outcome. Inspect possible changes before continuing.",
@@ -444,18 +424,15 @@ impl Journal {
             );
         }
     }
-    pub fn blocked(&mut self, key: &str) -> Result<()> {
+    pub fn blocked(&mut self, key: &str) {
         self.observe(key, "exit", "blocked", "not started", "");
-        self.save(None)
+        let _ = self.save(None);
     }
     pub fn checks(&self) -> Vec<&Value> {
         self.data.checks.values().collect()
     }
     pub fn go_on(&mut self, recovering: bool) {
         self.data.recovering = recovering;
-    }
-    pub fn recovering(&self) -> bool {
-        self.data.recovering
     }
 }
 

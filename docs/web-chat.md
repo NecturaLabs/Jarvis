@@ -293,11 +293,12 @@ The same device credentials protect the following routes under `/gateway/v1/`.
 
 ### Artifacts and read-only sharing
 
-In Files, use Upload to add a PDF, DOCX or XLSX file of up to 16 MiB to the
-current folder. Uploads go to your server workspace, count toward the upload
-limit and never replace an existing file. Use Ask Jarvis on the file to request
-a separate edited copy. Download it from Files. Jarvis can make
-simple forms and change fields. The same [format limits](reference/chat.md#local-document-copies)
+In Files, **Upload** or a drop on the list adds files of any kind, up to 50 MB each, to the
+current folder. They go up one after another, each with its progress, and go on while you look at another page.
+Uploads go to your server workspace, count toward the upload limit and never replace an existing file.
+[Programs are refused](#attachments-questions-and-settings). Use Ask Jarvis on a PDF, DOCX or XLSX file to request
+a separate edited copy. Download it from Files. Before a file with a program in it is downloaded, the page asks.
+Jarvis can make simple forms and change fields. The same [format limits](reference/chat.md#local-document-copies)
 apply as in the CLI. PDF pattern removal requires the host's Poppler tools.
 Review the copy for missed values before sharing. Tool cards omit the document
 arguments, but anything typed in chat is still part of the conversation.
@@ -880,9 +881,10 @@ each, and up to 4 per message. Thumbnails stay in the browser until you send the
 Select **×** on a thumbnail to remove it. When you send, Web uploads the images
 before it interrupts a reply in this chat. If the upload fails, the reply continues and
 your draft stays in the box. During an upload, **Undo** cancels it and keeps the draft.
-Images and text go together as a new message. The server decodes each one and saves it again as PNG or JPEG
-from its pixels alone, which drops its metadata, comments and colour profile. It waits in
-uploads/<profile>/ in the state directory, outside the profile's sandbox, until its message is
+Images and text go together as a new message. A process of its own, without files, network or much memory, decodes
+each one and saves it again as PNG or JPEG
+from its pixels alone, which drops its metadata, comments and colour profile. That copy waits in
+uploads/<profile>/ in the state directory, beside the profile's chats, until its message is
 sent. Then it is removed from there and goes to the turn. A profile can have up to 16 images
 waiting (64 MB at most; the oldest go first). One not sent within a day can't be sent any more:
 it is deleted at the next upload or send of any profile, or when the service starts. A profile
@@ -895,6 +897,18 @@ Jarvis distinguishes a tester's browser workspace from the operator's computer a
 The signed-in profile determines how replies address the user; it does not change tool permissions.
 
 ## Attachments, questions and settings
+
+Any other file goes to the workspace: attach it with the button, paste it or drop it on the message box, up to 10 files
+of 50 MB each. So does a picture that the model cannot see or that is one too many. A file goes up at once, in its
+turn, and shows its progress; **×** cancels it or takes it off the message, and **Try again** sends one that did not get
+through. Send waits for the last one. The files wait in the workspace's hidden `.uploads` folder, for a day at most,
+30 per profile. With the message they move to `attachments/`, under their own names, and the message names each path in
+a line below the words. In the chat, that line is a button that opens the file in Files.
+
+Jarvis goes by what a file holds, not by its name. Programs, installers, app packages, disk images, 7z and RAR archives,
+archives with a password and Office files with macros are refused, and the page says why. Programs in a zip or tar
+archive are left out, and the page names them. Source code and scripts are kept
+([ADR 0093](adr/0093-files-are-looked-at-before-they-are-kept.md)).
 
 When a request begins, the server saves a checked copy of each picture under
 `attachments/` in that profile’s Files. These copies use generated names and
@@ -1225,8 +1239,8 @@ A change made while the server cannot be reached is sent once it answers. Each b
 stays with the browser it was turned on in. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
 When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
-an image when the model supports images. The attachment and voice controls stay visible when available.
-You can attach images and dictate while Jarvis replies.
+files. The attachment and voice controls stay visible when available.
+You can attach files and dictate while Jarvis replies.
 A draft or attachment shows **Send**. Clearing the box shows
 **Stop** if Jarvis is working and neither button otherwise. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.

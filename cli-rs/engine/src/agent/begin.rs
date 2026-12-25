@@ -284,6 +284,7 @@ impl<H: Host> Runtime<H> {
             media: submission.originals,
             given: self.given.clone(),
             pictures: !submission.pictures.is_empty(),
+            private: notes::woken_by(input).is_some(),
             outside: references.to_vec(),
             overheard: overheard.is_some(),
             heard: overheard.unwrap_or_default().to_vec(),

@@ -295,6 +295,11 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
             return Err(with_path("unreadable").into());
         };
         leads?;
+        // Whatever its name says, no program and no archive that hides one reaches visitors.
+        let is_text = std::str::from_utf8(&data).is_ok_and(|text| !text.contains('\0'));
+        if !is_text && let Err(why) = jarvis_kinds::glance(&path, &data) {
+            return Err(why.words(&path).into());
+        }
         // A report is written anew, so it may be longer than its file.
         left = match left.checked_sub(data.len()) {
             Some(left) => left,

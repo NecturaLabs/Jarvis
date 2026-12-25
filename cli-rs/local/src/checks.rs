@@ -368,7 +368,7 @@ impl Local {
         let key = action_hash("run_command", args);
         if self.turn.edit_denied {
             if check {
-                self.journal.blocked(&key)?;
+                self.journal.blocked(&key);
             }
             return Err(Error::new(
                 "denied",
@@ -386,13 +386,6 @@ impl Local {
             ));
         }
         let mut stages = parse(script, check)?;
-        self.journal.ready((!check).then_some(key.as_str()), "")?;
-        if check && self.journal.recovering() {
-            self.journal.ready(
-                Some(&digest(format!("{key}{}", self.inventory(cancel).key()))),
-                "",
-            )?;
-        }
         let background = args["background"] == true && self.keeps;
         let watch = args["watch"].as_str().map(tasks::pattern).transpose()?;
         if background && let Some(why) = self.tasks().full() {
@@ -431,7 +424,7 @@ impl Local {
                         self.turn.edit_denied = true;
                     }
                     if check {
-                        self.journal.blocked(&key)?;
+                        self.journal.blocked(&key);
                     }
                     return Err(Error::denied("Command refused. Do not work around it."));
                 }
@@ -445,14 +438,19 @@ impl Local {
             key.clone()
         };
         self.check(cancel)?;
-        self.journal.begin("run_command", &intent, "", None, None)?;
+        // A record that cannot be written is no reason not to work.
+        let recorded = self.journal.begin_command(&intent);
         if let Err(e) = self.check(cancel) {
-            self.journal.finish("withheld", &[], false)?;
+            if recorded {
+                let _ = self.journal.finish("withheld", &[], false);
+            }
             return Err(e);
         }
         if simple {
             let Some((stage, _)) = self.simple(script) else {
-                self.journal.finish("withheld", &[], false)?;
+                if recorded {
+                    let _ = self.journal.finish("withheld", &[], false);
+                }
                 return Err(Error::stale());
             };
             stages = vec![stage];
@@ -494,15 +492,8 @@ impl Local {
             .map_or_else(|| "None".into(), |x| x.to_string());
         self.journal
             .observe(&key, kind, verdict, &actual, &new.key());
-        if let Err(e) = self.journal.finish(status, &changed, gaps) {
-            if result["dispatched"] != true {
-                return Err(e);
-            }
-            result["ok"] = json!(false);
-            result["uncertain"] = json!(true);
-            result["category"] = json!("uncertain");
-            result["reason"] = json!("receipt_failed");
-            result["text"] = json!(e.text);
+        if recorded {
+            let _ = self.journal.finish(status, &changed, gaps);
         }
         let mut note = if moved {
             String::new()
