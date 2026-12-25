@@ -2101,7 +2101,7 @@ fn turns_begin_by_themselves_only_so_often_and_never_before_the_user() -> Result
     let (mut chat, server, news) = scripted(vec![
         calls(
             "run_command",
-            &json!({"command":"echo OVER","background":true}),
+            &json!({"command":waits(1),"background":true}),
         ),
         json!({"content":"It runs."}),
         json!({"content":"Hello."}),
@@ -2134,6 +2134,33 @@ fn turns_begin_by_themselves_only_so_often_and_never_before_the_user() -> Result
     let told = sent[2]["messages"].to_string();
     assert!(told.contains("b1 ended with exit 0"), "{told}");
     assert_eq!(chat.ui.live.lock().unwrap().woken, 0);
+    Ok(())
+}
+
+#[test]
+fn news_of_a_turn_that_came_to_nothing_waits_for_the_next_one() -> Result<()> {
+    let (mut chat, server, news) = scripted(vec![
+        calls(
+            "run_command",
+            &json!({"command":waits(1),"background":true}),
+        ),
+        json!({"content":"It runs."}),
+        json!({"content":"Hello."}),
+    ])?;
+    chat.ui
+        .process(&mut chat.rt, json!({"type":"submit","text":"Start it"}));
+    let woken = news.recv_timeout(PATIENCE)?;
+    // The user stops the turn that begins by itself at once.
+    chat.ui.cancel.store(true, Ordering::Release);
+    chat.ui.process(&mut chat.rt, woken);
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
+    assert!(chat.rt.host.local.tasks().has_notices());
+    chat.ui.cancel.store(false, Ordering::Release);
+    chat.ui
+        .process(&mut chat.rt, json!({"type":"submit","text":"Hi"}));
+    let sent = server.join().unwrap();
+    let told = sent[2]["messages"].to_string();
+    assert!(told.contains("b1 ended with exit 0"), "{told}");
     Ok(())
 }
 

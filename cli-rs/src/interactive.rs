@@ -976,8 +976,14 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         ui.emit(json!({"type":"status","busy":true}));
     }
     let start = Instant::now();
+    let turns = rt.host.session.conv.turns().len();
     let result = if !news.is_empty() {
-        rt.woken(&news, &cancel, ui).map(|reply| (reply, false))
+        let result = rt.woken(&news, &cancel, ui).map(|reply| (reply, false));
+        if result.is_err() && rt.host.session.conv.turns().len() == turns {
+            // Nothing of the turn stays, so what it was about is told with the next message.
+            rt.host.local.tasks().untold(news.clone());
+        }
+        result
     } else if command && text.starts_with('!') {
         rt.direct_command(text, &cancel, ui)
     } else {

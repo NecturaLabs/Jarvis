@@ -190,6 +190,12 @@ impl Tasks {
         }
         notices.into_iter().map(|(_, text)| text).collect()
     }
+    /// Notices that were taken and reached nobody. They wait again, before any newer one.
+    pub fn untold(&self, notices: Vec<String>) {
+        let mut table = lock(&self.0.table);
+        let late = notices.into_iter().map(|text| (String::new(), text));
+        table.notices.splice(0..0, late);
+    }
     pub fn has_notices(&self) -> bool {
         !lock(&self.0.table).notices.is_empty()
     }
