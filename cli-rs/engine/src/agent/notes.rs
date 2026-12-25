@@ -60,7 +60,8 @@ const LINT: [&str; 2] = [
                  The user asked: \"",
     "\" If that says not to run commands or not to check, call no tool: give your answer again and say the code was not linted. \
                  Otherwise run the project's formatter and automatic fixes first, then its linter and type check, without a pipe that hides the exit code. Fix every finding that is left at its cause, minor ones too, all in one step. If you started this project and it has no linter, \
-                 read the linting guide and add it. If no linter can run, answer and say the code was not linted.",
+                 read the linting guide and add it. If it is the user's project and has no linter, install none and do not search for one: \
+                 at most one command with a linter that is on this computer. Then give your whole answer again, as if for the first time, and only add in one short sentence whether the code was linted.",
 ];
 
 /// The model's own task list, when it has worked on without updating it.

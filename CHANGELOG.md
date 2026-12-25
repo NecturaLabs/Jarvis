@@ -1610,6 +1610,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   ends after 5 seconds with what it found and how to go on. It used to walk everything below the open folder,
   caches first, which took very long from a home folder and never found a folder. Searching for text uses several threads.
   Jarvis also knows which drives the PC has, and a request that you stop keeps in mind what it was looking for.
+- After a change in a project of yours that has no linter, the terminal client no longer searches for one or tries to
+  install one. It says in one sentence that the code was not linted.
 - When Jarvis looks for something in the terminal client that is not there, it stops after a few searches, says where it
   looked and asks, instead of searching on for minutes. A search for text also tells which names hold the words.
 - In the terminal client and in Jarvis Web, a check that needs a shell runs, in every permission mode. A command such as
