@@ -787,6 +787,12 @@ impl Local {
                 quoted(outline)
             ));
         }
+        if let Some(below) = out["below"].as_str() {
+            model.push_str(&format!(
+                "\nWhat its folders hold, without hidden, installed and built ones:\n<data origin=\"file\">{}</data>",
+                quoted(below)
+            ));
+        }
         out["model_text"] = json!(model);
         out["audit_saved"] = json!(
             log.and_then(|()| self.audit().record_action(&receipt))

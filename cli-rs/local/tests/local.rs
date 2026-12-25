@@ -704,6 +704,45 @@ fn a_note_says_only_what_the_next_step_needs() {
     }
 }
 
+/// One look at a small project instead of one for each folder.
+#[test]
+fn a_list_shows_what_the_folders_of_a_small_project_hold() {
+    let f = Fixture::new();
+    for name in [
+        "app/main.py",
+        "app/web/page.py",
+        "tests/test_main.py",
+        ".git/config",
+        "node_modules/a/b.js",
+        "target/debug/c",
+    ] {
+        let path = f.root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x").unwrap();
+    }
+    fs::write(f.root.join("README.md"), "x").unwrap();
+    let mut l = f.local("yolo", false);
+    let list = call(&mut l, "list_files", json!({}));
+    let model = list["model_text"].as_str().unwrap();
+    let (first, below) = model.split_once("What its folders hold").unwrap();
+    assert!(first.contains("dir  target") && first.contains("file README.md"));
+    let below = below.split_once('>').unwrap().1;
+    assert_eq!(
+        below,
+        "app/main.py (1 bytes)\napp/web/page.py (1 bytes)\ntests/test_main.py (1 bytes)</data>"
+    );
+    for args in [json!({"pattern":"*.md"}), json!({"path":"app/web"})] {
+        let list = call(&mut l, "list_files", args);
+        assert!(!list["model_text"].as_str().unwrap().contains("its folders"));
+    }
+    // A large one is looked at folder by folder.
+    for n in 0..60 {
+        fs::write(f.root.join(format!("app/{n}.py")), "x").unwrap();
+    }
+    let list = call(&mut l, "list_files", json!({}));
+    assert!(!list["model_text"].as_str().unwrap().contains("its folders"));
+}
+
 #[test]
 fn code_reads_as_it_is_written_and_ends_no_data() {
     let f = Fixture::new();
@@ -2995,11 +3034,8 @@ fn a_command_in_the_background_returns_at_once_and_tells_of_its_end() {
     assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
     assert_eq!((&begun["ok"], &begun["task"]), (&json!(true), &json!("b1")));
     assert!(l.tasks().notices().is_empty());
-    until("no first line", || {
-        let look = call(&mut l, "command_output", json!({"id":"b1"}));
-        assert_eq!(look["ok"], true, "{look}");
-        look["text"] == "first"
-    });
+    let text = begun["text"].as_str().unwrap();
+    assert!(text.ends_with("What it printed so far:\nfirst"), "{text}");
     // Nothing new, however often it is asked, and never a repeat.
     for _ in 0..3 {
         let look = call(&mut l, "command_output", json!({"id":"b1"}));
@@ -3111,16 +3147,36 @@ fn the_user_can_move_a_running_command_to_the_background() {
 fn lines_that_are_watched_for_are_told_while_it_runs() {
     let f = Fixture::new();
     let mut l = f.local("yolo", false);
-    let script = format!("echo starting && echo listening on 80 && {}", sleep(15));
-    call(
+    let wait = sleep(2);
+    let script = format!(
+        "echo starting && {} && echo listening on 80 && {wait} && echo error 1 && {wait} && echo odd && echo error 2 && {}",
+        sleep(1),
+        sleep(15)
+    );
+    let start = std::time::Instant::now();
+    let begun = call(
         &mut l,
         "run_command",
         json!({"command":script,"background":true,"watch":"listening on|error"}),
     );
+    // The start itself waits a little for the first of them.
+    let text = begun["text"].as_str().unwrap();
+    assert!(
+        text.contains("in the background as b1") && text.contains("starting\nlistening on 80"),
+        "{text}"
+    );
+    // A wait ends with the next one, which is not told once more.
+    let look = call(&mut l, "command_output", json!({"id":"b1","wait_s":30}));
+    assert_eq!(
+        (&look["text"], &look["running"]),
+        (&json!("error 1"), &json!(true))
+    );
+    assert!(start.elapsed().as_secs() < 12, "{:?}", start.elapsed());
+    assert!(!l.tasks().has_notices());
     until("no notice", || l.tasks().has_notices());
     let told = l.tasks().notices().join("");
     assert!(
-        told.contains("listening on 80") && !told.contains("\nstarting"),
+        told.contains("error 2") && !told.contains("\nodd") && !told.contains("listening on 80\n"),
         "{told}"
     );
     assert!(told.contains("is running for"), "{told}");
@@ -3130,6 +3186,22 @@ fn lines_that_are_watched_for_are_told_while_it_runs() {
         json!({"command":"echo x","background":true,"watch":"("}),
     );
     assert_eq!(wrong["ok"], false);
+}
+
+/// It is known at once, and not as an end that is told of later.
+#[test]
+fn a_background_command_that_fails_at_once_says_so() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let script =
+        json!({"command":"echo no such port && exit 3","background":true,"watch":"listening"});
+    let failed = call(&mut l, "run_command", script);
+    assert_eq!(
+        (&failed["ok"], &failed["exit_code"]),
+        (&json!(false), &json!(3))
+    );
+    assert!(failed["text"].as_str().unwrap().contains("no such port"));
+    assert!(l.tasks().running().is_empty() && !l.tasks().has_notices());
 }
 
 #[test]

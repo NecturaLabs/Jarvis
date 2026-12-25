@@ -271,9 +271,12 @@ process launch. If another process holds the lock, Jarvis refuses the action.
 A command can run in the background while Jarvis goes on: a server, a watcher or a long build that it starts
 that way, and any command that is not over after its time limit. The limit is `[chat]` `command_seconds`,
 180 seconds by default, and Jarvis can ask for up to ten minutes for one command. Ctrl+B, or **Send now** on a
-waiting message, moves the command that Jarvis waits for to the background. Three can be started there at once,
+waiting message, moves the command that Jarvis waits for to the background. Up to 20 can run there at once,
 each for four hours at most.
 
+- One that Jarvis starts there is looked at for a moment first, and for up to four seconds when Jarvis watches for a
+  line, such as that a server listens. So its first words, or that it failed at once, are known in the same step. A
+  later wait ends with the next such line as well.
 - `/tasks` lists what runs, `/tasks stop b1` ends one. Ctrl+P picks one and Del stops it.
 - All that a command prints goes into a file in the private scratch folder of the chat. Of a long output Jarvis gets
   the first and the last part, how many lines are missing between them, and the file. A command that prints more
@@ -347,7 +350,8 @@ and removable drives are searched only when named. It can read the text as a
 regular expression, keep to the exact case, show up to three lines around a match, and give only the files or the
 number of matching lines in each. It reads files of up to 2 MB, follows no link, leaves out `.git`, `.venv`,
 `node_modules` and `__pycache__`, and says which folders and how many files it passed over. `list_files` shows hidden files and links too, can keep to
-names such as `*.md`, and with `changed` tells when each file changed. `contracts/cases/files.json` holds these tools and
+names such as `*.md`, and with `changed` tells when each file changed. Up to 60 files in the folders below are listed along
+with the folder, so one look shows a small project. `contracts/cases/files.json` holds these tools and
 those of the Python host to the same answers in what both can do.
 
 `read_file` gives a part of a file by its lines (`offset` is the first one, `lines` how many). Without them a file of up

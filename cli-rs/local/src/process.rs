@@ -29,6 +29,10 @@ const TEST_TAIL: u64 = 8_192;
 const TOO_MUCH: u64 = 256 << 20;
 /// How long to wait for the first words of what a command started and left running.
 const LINGER: Duration = Duration::from_millis(300);
+/// How long to look at a command that goes to the background: whether it fails at once, and for the
+/// first line that is watched for, such as that a server listens.
+const FIRST_LOOK: Duration = Duration::from_millis(250);
+const FIRST_LINE: Duration = Duration::from_secs(4);
 
 pub enum Stage {
     Direct(Vec<String>),
@@ -384,12 +388,14 @@ enum Look {
 }
 
 impl Local {
-    /// Waits for a command: until it is over, whatever it left running, or no longer waited for.
+    /// Waits for a command: until it is over, whatever it left running, prints a line that is
+    /// watched for, or is no longer waited for.
     fn attend(
         &self,
         child: &mut Child,
         tree: &Tree,
         output: &Output,
+        watch: Option<&Regex>,
         deadline: Instant,
         cancel: &AtomicBool,
     ) -> Look {
@@ -413,6 +419,12 @@ impl Local {
                 return Look::Stopped("cancelled");
             }
             if looked.elapsed() >= Duration::from_millis(50) {
+                if let Some(watch) = watch
+                    && let Some((lines, _)) = output.from(0, u64::MAX).0.rsplit_once('\n')
+                    && lines.lines().any(|line| watch.is_match(line))
+                {
+                    return Look::TimedOut;
+                }
                 if !self.allowed() {
                     return Look::Stopped("cancelled");
                 }
@@ -529,11 +541,20 @@ impl Local {
         };
         // Asked for before this command began, it was meant for another one.
         self.tasks.0.handed_off();
-        let look = if way.background {
-            Look::HandedOff
+        let deadline = if way.background {
+            deadline.min(
+                began
+                    + if way.watch.is_some() {
+                        FIRST_LINE
+                    } else {
+                        FIRST_LOOK
+                    },
+            )
         } else {
-            self.attend(&mut child, &tree, &output, deadline, cancel)
+            deadline
         };
+        let watch = way.watch.filter(|_| way.background);
+        let look = self.attend(&mut child, &tree, &output, watch, deadline, cancel);
         // In a sandbox a command ends with its request.
         let stays = !self.hosted;
         let printed = |output: &Output| output.from(0, u64::MAX).0;
@@ -582,6 +603,7 @@ impl Local {
                             output,
                             began,
                             watch: None,
+                            told: 0,
                             private: way.private,
                             standing: self.standing(),
                         });
@@ -595,6 +617,8 @@ impl Local {
                 exit
             }
             Look::HandedOff | Look::TimedOut if stays => {
+                // What it prints from here on is told later.
+                let told = output.from(0, u64::MAX).1;
                 let (text, truncated) = shown(&output);
                 let id = self.tasks.0.add(Moving {
                     command: way.script.to_owned(),
@@ -603,6 +627,7 @@ impl Local {
                     output,
                     began,
                     watch: way.watch.cloned(),
+                    told,
                     private: way.private,
                     standing: self.standing(),
                 });
@@ -614,7 +639,7 @@ impl Local {
                     ),
                     _ => format!("The user moved it to the background, where it goes on as {id}."),
                 };
-                let so_far = if way.background || text.is_empty() {
+                let so_far = if text.is_empty() {
                     String::new()
                 } else {
                     format!("\nWhat it printed so far:\n{text}")
@@ -628,7 +653,12 @@ impl Local {
                     uncertain: false,
                     truncated,
                     note: Some(format!(
-                        "Do not start it a second time. {} command_output shows what it printed and can wait for it, stop_command ends it.",
+                        "{}{} command_output shows what it prints from here on, stop_command ends it.",
+                        if way.background {
+                            ""
+                        } else {
+                            "Do not start it a second time. "
+                        },
                         if self.wakes {
                             "You are told when it ends, also after your answer: then a new turn begins by itself."
                         } else {

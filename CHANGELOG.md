@@ -46,6 +46,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Only what could end the quoted text or pass for a part of the chat is still changed.
 - Results in the terminal client carry shorter notes. A long revision number stood under each file, list and search, and under each
   command that its exit code verifies little and that no file changed. That note once made Jarvis write a file a second time.
+- In the terminal client a command that Jarvis starts in the background shows its first words at once, or that it failed. Waiting for a
+  line, such as that a server listens, ends when the line comes. Jarvis used to wait on for seconds and was then told of the line again.
+- One look at a small project in the terminal client also lists the files in its folders. A search takes a pattern given in the wrong
+  field, where the call was refused.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

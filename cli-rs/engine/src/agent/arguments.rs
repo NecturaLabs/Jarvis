@@ -34,6 +34,19 @@ pub(super) fn validate(schemas: &[Value], name: &str, args: &mut Value) -> bool 
         }
     }
     let parameters = &schema["function"]["parameters"];
+    if name == "search_files"
+        && let Some(pattern) = args["regex"].as_str().map(str::to_owned)
+        && !pattern.is_empty()
+    {
+        // The pattern itself, where the call only asks whether the query is one.
+        match pattern.as_str() {
+            "true" | "false" => args["regex"] = json!(pattern == "true"),
+            _ => {
+                args["query"] = json!(pattern);
+                args["regex"] = json!(true);
+            }
+        }
+    }
     for key in WAITS {
         let range = &parameters["properties"][key];
         if let (Some(least), Some(most)) = (range["minimum"].as_i64(), range["maximum"].as_i64())
@@ -123,6 +136,34 @@ pub(super) fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pattern_in_place_of_the_flag_is_what_is_searched_for() {
+        let spec = tools::CATALOG["tools"].as_array().unwrap();
+        let schemas: Vec<_> = spec.iter().map(|tool| tool["schema"].clone()).collect();
+        for (args, wanted) in [
+            (
+                json!({"regex":"share\\(","path":"a"}),
+                json!({"query":"share\\(","regex":true,"path":"a"}),
+            ),
+            (
+                json!({"regex":"share\\(","query":"share"}),
+                json!({"query":"share\\(","regex":true}),
+            ),
+            (
+                json!({"regex":"true","query":"a.b"}),
+                json!({"query":"a.b","regex":true}),
+            ),
+            (
+                json!({"regex":false,"query":"a.b"}),
+                json!({"query":"a.b","regex":false}),
+            ),
+        ] {
+            let mut given = args.clone();
+            assert!(validate(&schemas, "search_files", &mut given), "{args}");
+            assert_eq!(given, wanted);
+        }
+    }
 
     #[test]
     fn a_wait_past_its_range_is_no_reason_to_refuse_a_command() {

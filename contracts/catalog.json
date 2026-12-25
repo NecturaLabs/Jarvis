@@ -579,7 +579,7 @@
         "type": "function",
         "function": {
           "name": "run_command",
-          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits. Set background for a server, a watcher, a long build or another program that works for minutes: you get an ID at once and go on. A command that is not over after timeout_s moves to the background by itself.",
+          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits. Set background for a server, a watcher, a long build or another program that works for minutes: you get an ID and its first words, and go on. A command that is not over after timeout_s moves to the background by itself.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -629,7 +629,7 @@
         "type": "function",
         "function": {
           "name": "command_output",
-          "description": "What a background command printed since the last look, and whether it still runs. With wait_s it waits for its end.",
+          "description": "What a background command printed since the last look, and whether it still runs. With wait_s it waits for its end, or for a line you watch for.",
           "parameters": {
             "type": "object",
             "properties": {

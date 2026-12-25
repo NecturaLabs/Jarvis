@@ -2026,12 +2026,10 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// afterwards, and with it every other one.
 #[test]
 fn a_command_that_its_own_notice_quotes_can_be_started_again() -> Result<()> {
-    let serve = calls(
-        "run_command",
-        &json!({"command":"echo SERVED","background":true}),
-    );
+    let script = format!("{} && echo SERVED", waits(1));
+    let serve = calls("run_command", &json!({"command":script,"background":true}));
     let wait = |word: &str| {
-        let script = format!("{} && echo {word}", waits(1));
+        let script = format!("{} && echo {word}", waits(2));
         calls("run_command", &json!({"command":script}))
     };
     let (mut chat, server, news) = scripted(vec![
@@ -2056,7 +2054,7 @@ fn a_command_that_its_own_notice_quotes_can_be_started_again() -> Result<()> {
     }
     let sent = server.join().unwrap();
     let last = sent[4]["messages"].to_string();
-    assert!(last.contains("Command: echo SERVED"), "{last}");
+    assert!(last.contains("&& echo SERVED\\nAll it printed"), "{last}");
     for request in [&sent[5], &sent[7]] {
         let told = request["messages"].as_array().unwrap().iter().rev();
         let told = told.clone().find(|row| row["role"] == "tool").unwrap();
@@ -2123,9 +2121,9 @@ fn the_end_of_a_background_command_begins_a_turn_of_its_own() -> Result<()> {
 fn what_ends_during_an_answer_is_told_at_its_next_step() -> Result<()> {
     let first = calls(
         "run_command",
-        &json!({"command":"echo EARLY","background":true}),
+        &json!({"command":waits(1),"background":true}),
     );
-    let second = calls("run_command", &json!({"command":waits(2)}));
+    let second = calls("run_command", &json!({"command":waits(3)}));
     let (mut chat, server, news) =
         scripted(vec![first, second, json!({"content":"Both are over."})])?;
     chat.ui

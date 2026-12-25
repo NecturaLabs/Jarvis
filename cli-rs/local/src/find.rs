@@ -45,6 +45,10 @@ const READERS: usize = 8;
 const KEPT_HITS: usize = 200;
 /// Searches that were cut and can go on.
 const CUT_SEARCHES: usize = 4;
+/// How many files below a folder are listed along with it, and what it never lists of them: what a
+/// build made.
+const BELOW: usize = 60;
+const BUILT: [&str; 2] = ["target", "dist"];
 /// What the note of a page may take of its budget.
 const ROOM: usize = 190;
 
@@ -729,6 +733,8 @@ impl Local {
         for group in [&mut dirs, &mut files] {
             group.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
         }
+        let everything = named.is_none() && args["changed"] != true && rows.offset == 0;
+        let folders: Vec<_> = dirs.iter().map(|(name, _)| scope.join(name)).collect();
         for (name, info) in dirs.into_iter().chain(files) {
             if named.as_ref().is_some_and(|named| !named.is_match(&name)) {
                 continue;
@@ -757,7 +763,44 @@ impl Local {
         if given.is_some() && given != before.as_deref() && !whole {
             return Err(mismatch("list_files"));
         }
-        rows.finish(false, "")
+        let mut listed = rows.finish(false, "")?;
+        if everything && listed["truncated"] == false {
+            listed["below"] = json!(self.below(folders, cancel));
+        }
+        Ok(listed)
+    }
+
+    /// The files in these folders and all folders in them, a row each. None when there are none, or
+    /// more than one look at a small project should show.
+    fn below(&self, mut folders: Vec<PathBuf>, cancel: &AtomicBool) -> Option<String> {
+        let left_out = |path: &Path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_none_or(|name| {
+                name.starts_with('.')
+                    || SKIP.contains(&name)
+                    || BUILT.contains(&name)
+                    || self.hides(path, name)
+            })
+        };
+        let (mut rows, mut looked) = (vec![], 0);
+        folders.reverse();
+        while let Some(folder) = folders.pop() {
+            if left_out(&folder) {
+                continue;
+            }
+            looked += 1;
+            let (mut dirs, mut files) = self.entries(&folder, cancel).ok()?;
+            if looked + dirs.len() > BELOW || rows.len() + files.len() > BELOW {
+                return None;
+            }
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            dirs.sort_by(|a, b| b.0.cmp(&a.0));
+            rows.extend(files.into_iter().map(|(name, info)| {
+                format!("{} ({})", self.label(&folder.join(name)), size(info.size))
+            }));
+            folders.extend(dirs.into_iter().map(|(name, _)| folder.join(name)));
+        }
+        (!rows.is_empty()).then(|| rows.join("\n"))
     }
 
     /// Where a search begins, and where it goes on when it finds nothing there.

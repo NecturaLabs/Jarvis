@@ -102,6 +102,8 @@ pub(crate) struct Moving {
     pub output: Output,
     pub began: Instant,
     pub watch: Option<Regex>,
+    /// How much of what it printed was shown already.
+    pub told: u64,
     pub private: bool,
     /// Whether it may go on, such as while its folder is trusted.
     pub standing: Guard,
@@ -278,7 +280,7 @@ impl Tasks {
             command: moving.command.clone(),
             file: moving.output.path().to_owned(),
             began: moving.began,
-            told: 0,
+            told: moving.told,
             private: moving.private,
             leftover,
             stop: stop.clone(),
@@ -295,7 +297,7 @@ impl Tasks {
 
     /// Owns a command until it is over.
     fn keep(&self, id: &str, mut moving: Moving, stop: &AtomicBool) {
-        let mut watched = moving.watch.take().map(Watched::new);
+        let mut watched = (moving.watch.take()).map(|watch| Watched::new(watch, moving.told));
         let mut asked = Instant::now();
         let (how, code) = loop {
             // Looked at first, so that all it printed is told before its end.
@@ -381,6 +383,7 @@ impl Tasks {
             self.add(Moving {
                 child: None,
                 command,
+                told: 0,
                 began: Instant::now(),
                 ..moving
             });
@@ -415,10 +418,10 @@ struct Watched {
 }
 
 impl Watched {
-    fn new(pattern: Regex) -> Self {
+    fn new(pattern: Regex, at: u64) -> Self {
         Self {
             pattern,
-            at: 0,
+            at,
             rest: String::new(),
             lines: vec![],
             told: 0,
@@ -495,7 +498,10 @@ impl Local {
             };
             let left = until.saturating_duration_since(Instant::now());
             let handed = self.tasks.0.handed_off();
+            // A line that is watched for is what the wait was for.
+            let news = table.notices.iter().any(|(of, _)| of == id);
             if !table.tasks[at].running()
+                || news
                 || left.is_zero()
                 || handed
                 || cancel.load(Ordering::Relaxed)
@@ -555,7 +561,8 @@ fn told(table: &mut Table, id: &str, budget: usize) -> Value {
     let (mut text, end) = Output::read(&task.file, from, u64::MAX);
     task.told = end;
     let room = budget.saturating_sub(600);
-    if quoted(&text).chars().count() > room {
+    let long = quoted(&text).chars().count() > room;
+    if long {
         text = Output::shorten(&text, room, &task.file);
     }
     if task.private {
@@ -577,8 +584,8 @@ fn told(table: &mut Table, id: &str, budget: usize) -> Value {
     if !task.private {
         note.push_str(&format!(" All it printed: {}", task.file.display()));
     }
-    if !running {
-        // Its end is known now.
+    if !running || !long {
+        // Its end is known now, or each line that is watched for.
         table.notices.retain(|(of, _)| of != id);
     }
     json!({"ok":true,"text":text.trim_end(),"note":note,"origin":"shell","running":running,"exit_code":code,"truncated":false})
