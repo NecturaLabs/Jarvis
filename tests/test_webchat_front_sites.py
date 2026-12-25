@@ -1,5 +1,6 @@
 """Hosted sites through the Rust program: what owners change and visitors see is the same."""
 
+import datetime as dt
 import json
 import re
 import socket
@@ -100,11 +101,13 @@ class Sites:
 
 
 def _apart(words: str, side: Side) -> str:
-    """Take out the sites' own names, their accounts, and the time to the minute."""
+    """Take out the sites' own names, their accounts, the day, and the time to the minute."""
     for name in (*SITES, *(name for name in side.kept if name.endswith("profile"))):
         if side.kept.get(name):
             words = words.replace(side.kept[name], name.upper())
     words = re.sub(r"\b(20\d\d-\d\d-\d\dT[\d:.]+)", "WHEN", words)
+    now = dt.datetime.now(dt.UTC).toordinal()  # what counts how often a site was opened that day
+    words = re.sub(rf"(?<=', )(?:{now}|{now - 1})(?=, \d+\))", "TODAY", words)
     if '"' in words.partition("\r\n\r\n")[2]:  # its times have as many digits as they need
         words = re.sub(r"\r\nContent-Length: \d+", "", words)
     return alike(words)
