@@ -70,6 +70,8 @@ To the engine:
 | `saved` | `id` | The checkpoint is stored. Answers a `checkpoint` that has an `id` |
 | `steer` | `id`, `text`, `heard`, `origin`, `note`, `granted`, `typed`, `outside` | Words added while it works: the user's, unless `origin` says otherwise. `heard` is what was heard of the answer they were said over |
 | `stop` | | Stop now |
+| `stop_task` | `id` | End a command that goes on beside the chat. It has no `request` and may come at any time |
+| `untold` | `news` | News that came while your next request was on its way: they wait for the next look. It has no `request` |
 | `revoked` | | The sign-in or the access ended. Nothing more runs |
 
 From the engine:
@@ -90,6 +92,7 @@ From the engine:
 | `audit` | `event` | A decision or result, for the log. The other side keeps only the names and fields it knows (`DECISIONS` in `enginelink.py`) |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
+| `tasks` | `tasks`, `news` | With `background_s`: what goes on beside the chat changed (see below). It has no `request` |
 | `finish` | see below | The request ended |
 | `error` | `text` | The line cannot be trusted. The process ends with status 2 |
 
@@ -119,7 +122,7 @@ process cannot start with its arguments, plain text after the line says why and 
 
 `start` needs `request`, `session`, `parts`, `tools`, `mode`, `effort`, `window` (the model's context in tokens) and
 `abilities.outside`, one word for what text from outside is called in the saved chat. The rest is in
-[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `checks`, `timezone`, `resume`, `ran`, `prime` and `log_request`.
+[`messages.rs`](src/messages.rs): `pictures`, `compact`, `model`, `vision`, `limits`, `chat`, `instructions`, `notes`, `checks`, `timezone`, `resume`, `ran`, `prime`, `log_request`, `background_s` and `news`.
 
 - **Parts.** Each has `text` and `origin`. Only `user` counts as the user's own words. `own` is for words of the
   other side itself beside the request, such as where attached files are: they follow the request unchanged and are
@@ -233,6 +236,12 @@ process cannot start with its arguments, plain text after the line says why and 
   `cancel`, and calls of the model that did not start are not made. The model then reads what was `heard` of its answer, never what
   was not, and the words. After the last `say` the engine asks `heard_out` and waits. Words said until then belong to the same
   request and get steps and time of their own, as do words over an answer that is still being written once the request has none left. Without them it saves the chat and sends `finish`. The wait does not count as time.
+- **Commands beside the chat.** With `background_s` a command may go on after the request, each for so many seconds at most. Keep the
+  process then, and send it the next `start` of the chat: it holds the commands, and ends them with itself. `tasks` in `finish` lists
+  what goes on, each with its `id`, `command`, newest `line` and `seconds`. Between requests the message `tasks` holds the same list
+  whenever it changed, and `news`, the words for the model about what ended or printed a line it watches for. Begin a request with those `news`: with `parts` they join
+  its first step, and without any they are a turn of its own, whose words are no words of the user's. The ability `wakes` says that you will do so, and the model is told.
+  An empty list means that the process is no longer needed.
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
   `instructions.system` replaces the text the engine opens with, and is handed on unchanged. The engine adds only

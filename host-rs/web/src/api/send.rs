@@ -367,6 +367,16 @@ impl Api {
         Ok(Said::json(StatusCode::OK, &json!({"stopped": stopped})))
     }
 
+    /// `/api/tasks/stop`: ends a command that goes on beside a chat.
+    pub(super) fn stop_task(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        let chat = asked.words("chat").filter(|chat| is_id(chat));
+        let (Some(chat), Some(id)) = (chat, asked.words("id")) else {
+            return Ok(bad(MESSAGE.at("invalid").words()));
+        };
+        let stopped = self.life.stop_task(&user.profile, chat, id);
+        Ok(Said::json(StatusCode::OK, &json!({"stopped": stopped})))
+    }
+
     /// `/api/chats/compact`: sums a chat up, and answers once that is done.
     pub(super) fn compact_chat(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         let profile = &user.profile;

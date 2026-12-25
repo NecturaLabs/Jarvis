@@ -87,7 +87,7 @@ impl Program {
     ) -> Result<Self> {
         let mut local = place
             .filter(|_| !here.is_empty())
-            .map(|place| request::local(&start, place, abilities.unattended))
+            .map(|place| request::local(&start, place, abilities, &link.tasks))
             .transpose()?;
         let offered: BTreeSet<_> = start.tools.iter().map(|tool| tool.name.clone()).collect();
         let mut settings = std::mem::take(&mut start.limits).settings();
@@ -635,6 +635,9 @@ fn given_before(messages: &[Value]) -> Vec<&str> {
 }
 
 impl Workspace for Program {
+    fn notices(&mut self) -> Vec<String> {
+        self.link.tasks.notices()
+    }
     fn access(&self) -> bool {
         self.local.is_some()
             || jarvis_local::TOOLS

@@ -42,6 +42,8 @@ pub struct Named {
     pub request: String,
     /// What it said, for a page that did not send it.
     pub words: String,
+    /// Nobody sent it: a command beside the chat began it.
+    pub is_woken: bool,
     /// Where its events are kept.
     pub file: Option<PathBuf>,
 }
@@ -149,21 +151,25 @@ impl Feed {
     /// What the run is, for a page that was closed to follow it again.
     pub fn info(&self) -> Value {
         let (run, kept) = (&self.run, self.lock());
-        json!({
+        let mut info = json!({
             "started_at": run.started_at,
             "seq": kept.seq,
             "request": run.request,
             "message": run.words,
             "chat": run.chat,
             "title": kept.title,
-        })
+        });
+        if run.is_woken {
+            info["woken"] = true.into();
+        }
+        info
     }
 
     /// The first event a page gets, unless it sent the request: which one this is.
     fn announced(&self) -> Bytes {
         let run = &self.run;
         let title = self.lock().title.clone();
-        let event = json!({
+        let mut event = json!({
             "type": "run",
             "chat": run.chat,
             "title": title,
@@ -171,6 +177,9 @@ impl Feed {
             "request": run.request,
             "message": run.words,
         });
+        if run.is_woken {
+            event["woken"] = true.into();
+        }
         (pyjson::dumps_letters(&event) + "\n").into()
     }
 
@@ -362,6 +371,7 @@ mod tests {
             started_at: 1.5,
             request: "r".to_owned(),
             words: "m".to_owned(),
+            is_woken: false,
             file: None,
         })
     }

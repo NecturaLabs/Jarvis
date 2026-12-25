@@ -2,13 +2,13 @@
 use crate::{
     Place,
     host::{Page, Program, received},
-    link::Link,
+    link::{Link, shown},
     messages::{Offer, Part, Resume, Side, Start},
 };
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Abilities, Conversation, Submission,
-    agent::{Asked, Ran, Runtime, Since, Unreadable, heard_at, overheard, shorten},
+    agent::{Asked, Ran, Runtime, Since, Unreadable, heard_at, overheard, shorten, woken},
     conversation::{Forgotten, chat_field},
     given::{Given, KEPT, OWN},
 };
@@ -130,8 +130,16 @@ fn prepare(
         "A summary or reading ahead comes with no request"
     );
     let only_heard = start.overheard();
+    let news = std::mem::take(&mut start.news);
+    let is_woken = !alone && nothing && !news.is_empty();
     let mut words = if alone {
         Default::default()
+    } else if is_woken {
+        Words {
+            input: woken(&news.join("\n\n")),
+            outside: news.clone(),
+            ..Words::default()
+        }
     } else {
         words(&start.parts)?
     };
@@ -152,7 +160,7 @@ fn prepare(
         words,
         overheard: only_heard,
         pictures: std::mem::take(&mut start.pictures),
-        private: start.parts.iter().any(private),
+        private: is_woken || start.parts.iter().any(private),
         resume: start.resume.take().map(taken_up),
         ran: start.ran.take().map(|ran| Ran {
             name: ran.name,
@@ -166,6 +174,9 @@ fn prepare(
             && given.defined(&ran.name).is_some()),
         "A call that ran before a new request is one of the defined tools it offers"
     );
+    if !is_woken {
+        link.tasks.untold(news); // the first step takes them in
+    }
     let abilities = std::mem::take(&mut start.abilities);
     let (mode, effort) = (start.mode.clone(), start.effort.clone());
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
@@ -483,6 +494,14 @@ fn ended(
         .map(|key| (key.to_owned(), data[key].clone()))
         .collect();
     out["chat"] = json!({"data":chat,"meta":{}});
+    let running = link.tasks.shown();
+    if !running.is_empty() {
+        out["tasks"] = shown(&running);
+    }
+    let news = link.tasks.notices();
+    if !news.is_empty() {
+        out["news"] = json!(news); // They came after its last step.
+    }
     let tried = rt.host.tried();
     if !tried.is_empty() {
         out["chat"]["tried"] = json!(tried);
@@ -520,7 +539,12 @@ fn fitting(mut out: Value, long: impl Fn(&Value) -> bool) -> Value {
 }
 
 /// The session's name decides where the local tools keep their private files.
-pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_local::Local> {
+pub fn local(
+    start: &Start,
+    place: &Place,
+    abilities: &Abilities,
+    tasks: &jarvis_local::Tasks,
+) -> Result<jarvis_local::Local> {
     let mut local = jarvis_local::Local::new(
         place.folder.clone(),
         place.state.clone(),
@@ -534,7 +558,14 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
     {
         local.confinement.clone_from(&place.confinement);
     }
-    local.set_one_shot(unattended);
+    local.set_one_shot(abilities.unattended);
+    // Where the other side checks, it also says whether they may outlive the request.
+    local.keeps = !start.checks || start.background_s.is_some();
+    local.wakes = abilities.wakes;
+    if let Some(seconds) = start.background_s {
+        local.share(tasks.clone());
+        tasks.limit(Duration::from_secs(seconds));
+    }
     local.actions_checked = start.checks;
     local.hosted = start.checks;
     local.shut = jarvis_local::Shut::new(&start.shut.names, &start.shut.paths)

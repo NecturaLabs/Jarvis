@@ -33,6 +33,8 @@ const MAX_CALL: usize = jarvis_contracts::LIMITS
 /// The longest checkpoint and `finish`. A start has to have room for both and for its own words.
 const MAX_STATE: usize = MAX_LINE / 2;
 const HEARTBEAT: Duration = Duration::from_secs(10);
+/// How often the commands beside the chat are looked at.
+const LOOKS: Duration = Duration::from_millis(500);
 /// How long a request may take to end after the other side is gone.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -91,10 +93,21 @@ pub struct Link {
     count: AtomicU64,
     inbox: Mutex<Receiver<Incoming>>,
     wake: Sender<Incoming>,
+    /// The commands that go on beside the chat.
+    pub tasks: jarvis_local::Tasks,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// Commands beside the chat as a message has them.
+pub fn shown(tasks: &[jarvis_local::Shown]) -> Value {
+    let tasks = tasks.iter().map(|task| {
+        json!({"id":task.id,"command":task.command,"line":task.line,
+            "seconds":task.began.elapsed().as_secs()})
+    });
+    tasks.collect()
 }
 
 impl Link {
@@ -130,6 +143,7 @@ impl Link {
             count: AtomicU64::new(0),
             inbox: Mutex::new(rx),
             wake: tx,
+            tasks: jarvis_local::Tasks::default(),
         }
     }
 
@@ -434,6 +448,27 @@ impl Link {
         None
     }
 
+    /// Says what runs beside the chat, whenever that changes, and what it has to tell while no request
+    /// could take that in.
+    pub fn watch(&self) {
+        let mut before = vec![];
+        while !self.over() {
+            std::thread::sleep(LOOKS);
+            let now = self.tasks.shown();
+            // Together with what a start changes: a request that is on its way gets the news itself.
+            let open = held(&self.open);
+            let news = if open.request.is_none() {
+                self.tasks.notices()
+            } else {
+                vec![]
+            };
+            if now != before || !news.is_empty() {
+                self.send(json!({"type":"tasks","tasks":shown(&now),"news":news}));
+                before = now;
+            }
+        }
+    }
+
     fn beat(&self) {
         loop {
             std::thread::sleep(HEARTBEAT);
@@ -513,6 +548,17 @@ impl Link {
         }
         let (request, id) = match &message {
             Message::Hello { .. } => unreachable!("answered above"),
+            // It may have ended while this was on its way.
+            Message::StopTask { id } => {
+                self.tasks.stop(id);
+                return Ok(None);
+            }
+            Message::Untold { .. } => {
+                if let Message::Untold { news } = message {
+                    self.tasks.untold(news);
+                }
+                return Ok(None);
+            }
             Message::Start(start) => {
                 if open.request.is_some() {
                     return Err("One request at a time.");

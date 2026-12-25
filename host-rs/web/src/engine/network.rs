@@ -73,9 +73,8 @@ pub struct Network {
 
 struct Doors {
     folder: PathBuf,
-    record: Arc<dyn Record>,
-    /// Asked before a command reaches a host. None for the owner.
-    judge: Option<Arc<Judge>>,
+    /// The request that commands begin in now.
+    now: Mutex<Arc<Request>>,
     wire: Arc<dyn Wire>,
     /// What all the commands of the account take.
     meter: Arc<Meter>,
@@ -83,8 +82,25 @@ struct Doors {
     networks: PathBuf,
     /// The command that was allowed last, until it has its way out: they run one after another.
     command: Mutex<Option<Arc<str>>>,
-    judged: Mutex<HashMap<About, Arc<OnceCell<Option<Refusal>>>>>,
     newest: AtomicU64,
+}
+
+/// Whose words decide where a command may go. One that goes on after its request keeps this.
+struct Request {
+    record: Arc<dyn Record>,
+    /// Asked before a command reaches a host. None for the owner.
+    judge: Option<Arc<Judge>>,
+    judged: Mutex<HashMap<About, Arc<OnceCell<Option<Refusal>>>>>,
+}
+
+impl Request {
+    fn new(record: Arc<dyn Record>, judge: Option<Arc<Judge>>) -> Mutex<Arc<Self>> {
+        Mutex::new(Arc::new(Self {
+            record,
+            judge,
+            judged: Mutex::default(),
+        }))
+    }
 }
 
 /// A host and the command that contacts it, which may be long: all its hosts share one copy.
@@ -104,19 +120,28 @@ impl Network {
         std::fs::set_permissions(at, Permissions::from_mode(0o600))?;
         let doors = Arc::new(Doors {
             folder: folder.to_owned(),
-            record,
-            judge,
+            now: Request::new(record, judge),
             wire,
             meter,
             networks: networks.to_owned(),
             command: Mutex::default(),
-            judged: Mutex::default(),
             newest: AtomicU64::new(0),
         });
         Ok(Self {
             listening: tokio::spawn(doors.clone().listen(listener)),
             doors,
         })
+    }
+
+    /// Another request begins, beside commands of the ones before it.
+    pub fn serves(&self, record: Arc<dyn Record>, judge: Option<Arc<Judge>>) {
+        let next = Request::new(record, judge);
+        *held(&self.doors.now) = next.into_inner().unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// Lets nothing begin any more, and leaves open what is.
+    pub fn rests(&self) {
+        *held(&self.doors.command) = None;
     }
 
     /// Says which command may run now. Only that one gets a way out, and only once.
@@ -136,7 +161,7 @@ impl Network {
 
     /// Forgets what was judged: the user said more, and a yes was for the words before.
     pub fn reworded(&self) {
-        held(&self.doors.judged).clear();
+        held(&held(&self.doors.now).judged).clear();
     }
 }
 
@@ -177,19 +202,20 @@ impl Doors {
         let Some(command) = held(&self.command).take() else {
             return Ok(());
         };
-        self.ask_again(&command);
+        let request = held(&self.now).clone();
+        request.ask_again(&command);
         self.meter.opens().await;
         let metered = Arc::new(Line::new(self.meter.clone()));
         let number = self.newest.fetch_add(1, Ordering::Relaxed) + 1;
         let files = Files(["sock", "key"].map(|kind| self.folder.join(format!("{number}.{kind}"))));
         let asked = Arc::new(Asked {
-            reads_outside: self.record.is_cut() || !self.record.outside().is_empty(),
-            doors: self.clone(),
+            reads_outside: request.record.is_cut() || !request.record.outside().is_empty(),
             command,
             hosts: Mutex::default(),
             judged: Mutex::default(),
+            request,
         });
-        let is_asked = asked.reads_outside || self.judge.is_some();
+        let is_asked = asked.reads_outside || asked.request.judge.is_some();
         let rules = Rules {
             bytes: MOST_BYTES,
             connections: MOST_CONNECTIONS,
@@ -225,7 +251,9 @@ impl Doors {
         let notes: Vec<_> = notes.filter(|note| !note.is_empty()).collect();
         say(&mut line, &json!({"note": notes.join("\n")})).await
     }
+}
 
+impl Request {
     /// Forgets what could not be judged, so that the same command can be tried again.
     fn ask_again(&self, command: &str) {
         held(&self.judged).retain(|(_, of), told| {
@@ -261,7 +289,7 @@ impl Drop for Files {
 
 /// What one command contacted.
 struct Asked {
-    doors: Arc<Doors>,
+    request: Arc<Request>,
     command: Arc<str>,
     reads_outside: bool,
     /// Each host, with how outside text named it.
@@ -275,7 +303,7 @@ impl Refuses for Asked {
         Box::pin(async move {
             let known = held(&self.hosts).get(host).cloned();
             let named = known.unwrap_or_else(|| {
-                let record = &self.doors.record;
+                let record = &self.request.record;
                 let read = if self.reads_outside {
                     record.outside()
                 } else {
@@ -291,7 +319,7 @@ impl Refuses for Asked {
             if named.is_some() {
                 return Some(ONLY_OUTSIDE.to_owned());
             }
-            let says = self.doors.refused(host, &self.command).await?.text();
+            let says = self.request.refused(host, &self.command).await?.text();
             let mut judged = held(&self.judged);
             if !judged.contains(&says) {
                 judged.push(says);
@@ -619,7 +647,7 @@ pub mod tests {
         assert_eq!((command.ends().await?, asked()), (why, 5));
 
         // A page may name thousands of hosts, and the command may be long.
-        let copies: HashSet<_> = held(&place.network.doors.judged)
+        let copies: HashSet<_> = held(&held(&place.network.doors.now).judged)
             .keys()
             .map(|(_, command)| (command.to_string(), Arc::as_ptr(command).addr()))
             .collect();

@@ -51,7 +51,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
-pub use tasks::{Event, Guard, Tasks};
+pub use tasks::{Event, Guard, Shown, Tasks};
 
 const LIMIT: usize = 256 * 1024;
 /// The longest file that is changed where nobody has to look the change over.
@@ -253,6 +253,8 @@ pub struct Local {
     /// The home folder and the drives, if not those of this PC.
     pub places: Option<Places>,
     tasks: tasks::Owner,
+    /// A command may go on beside the chat.
+    pub keeps: bool,
     /// A turn begins by itself when a command in the background ends.
     pub wakes: bool,
     /// How commands start where another program of the same user must not reach this one.
@@ -327,7 +329,8 @@ impl Local {
             cuts: Default::default(),
             patience: Duration::from_secs(5),
             places: None,
-            tasks: tasks::Owner(Tasks::default()),
+            tasks: tasks::Owner(Tasks::default(), true),
+            keeps: true,
             wakes: false,
             timeout: Duration::from_secs(180),
             longest: Duration::from_secs(600),
@@ -432,6 +435,10 @@ impl Local {
     pub fn set_timeout(&mut self, timeout: Duration, longest: Duration) {
         self.timeout = timeout.min(longest);
         self.longest = longest;
+    }
+    /// Has the commands beside the chat outlive this: whoever calls keeps the list.
+    pub fn share(&mut self, tasks: Tasks) {
+        self.tasks = tasks::Owner(tasks, false);
     }
     /// The commands of this chat that run in the background.
     pub fn tasks(&self) -> &Tasks {

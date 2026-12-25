@@ -39,6 +39,7 @@ use crate::{
         chat::{self, Exchange},
         meter::{Books, Meters},
         model::{Client, Served},
+        rooms::Rooms,
         sandbox::{self, Lent, Prepared},
         shut::Shut,
         toolbox::Toolbox,
@@ -209,6 +210,7 @@ impl Programs for Here {
                     shared: jarvis_system::folder::Private::new(&std::env::temp_dir(), "jv-eg-")?,
                     shut: Shut::new(&deny, &workspace)?.told(),
                     may_run: *may_run,
+                    sees: Vec::new(),
                 }),
             }
         })
@@ -310,7 +312,7 @@ impl Has {
     fn server(
         self,
         wire: Arc<dyn Wire>,
-        meters: Arc<Meters>,
+        (meters, rooms): (Arc<Meters>, Arc<Rooms>),
         real: Option<Arc<Engine>>,
     ) -> anyhow::Result<turn::Server> {
         let [home, config, state, data] = self.folders;
@@ -333,6 +335,7 @@ impl Has {
         let model = model.ok().context("no model")?;
         Ok(turn::Server {
             meters,
+            rooms,
             programs: Arc::new(Here {
                 is_usable: self.is_usable,
                 engine,
@@ -442,6 +445,8 @@ pub struct Engines {
     /// The way to the web of what is not asked for in a sandbox.
     wire: Arc<dyn Wire>,
     meters: Arc<Meters>,
+    /// The commands that go on beside chats.
+    pub rooms: Arc<Rooms>,
     sites: OnceLock<Weak<dyn Sites>>,
     /// What Python's settings last said, and what was made of it.
     server: Mutex<Option<(String, Arc<turn::Server>)>>,
@@ -453,6 +458,7 @@ impl Engines {
     pub fn new(wire: Arc<dyn Wire>, owners: Owners, books: Arc<dyn Books>) -> Self {
         Self {
             meters: Arc::new(Meters::new(books)),
+            rooms: Arc::default(),
             owners,
             wire,
             sites: OnceLock::new(),
@@ -484,7 +490,11 @@ impl Engines {
             Starting::Program(program) => Some(self.engine(program)),
             Starting::Command(..) => None,
         };
-        let server = Arc::new(read.server(self.wire.clone(), self.meters.clone(), real)?);
+        let server = Arc::new(read.server(
+            self.wire.clone(),
+            (self.meters.clone(), self.rooms.clone()),
+            real,
+        )?);
         *kept = Some((has.get().to_owned(), server.clone()));
         Ok(server)
     }

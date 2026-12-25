@@ -19,7 +19,7 @@ function readItems(raw: unknown): QueueItem[] {
   const items: QueueItem[] = [];
   for (const item of raw) {
     if (isRecord(item) && typeof item.id === "string" && typeof item.text === "string" && item.text.trim()) {
-      items.push({ id: item.id, text: item.text, ...(item.kind === "compact" ? { kind: "compact" } : {}) });
+      items.push({ id: item.id, text: item.text, ...(item.kind === "compact" || item.kind === "woken" ? { kind: item.kind } : {}) });
     }
   }
   return items;

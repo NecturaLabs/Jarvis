@@ -141,6 +141,8 @@ pub struct Prepared {
     pub shared: Private,
     /// What the user shut, as the engine takes it.
     pub shut: Value,
+    /// What decides which files it sees. Two sandboxes with the same are as good as one.
+    pub sees: Vec<OsString>,
     /// Without it not all that the user shut could be kept from a command.
     pub may_run: bool,
 }
@@ -189,6 +191,7 @@ impl Lent {
             shared: shared.path(),
         };
         Ok(Prepared {
+            sees: masks.options.clone(),
             command: self.command(&folders, masks.options),
             tmp,
             shared,
@@ -486,6 +489,13 @@ impl Input {
 }
 
 impl Lines {
+    /// Whether it may say nothing for as long as it likes: nothing is asked of it.
+    pub fn may_be_silent(&mut self, may: bool) {
+        self.silent = (!may).then_some(SILENT);
+        self.heard = Instant::now();
+        self.ends = None;
+    }
+
     /// Reads no line longer than this.
     pub fn no_longer(&mut self, than: usize) {
         self.longest = than;
@@ -841,6 +851,7 @@ pub mod tests {
             tmp: fs::File::open(shared.path())?.into(),
             shared,
             shut: Value::Null,
+            sees: Vec::new(),
             may_run: true,
         };
         let engine = prepared.start(fs::File::open("/dev/null")?.into()).await?;

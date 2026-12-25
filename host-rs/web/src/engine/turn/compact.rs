@@ -111,6 +111,8 @@ async fn talk(
         chat: &chat,
         known: &asked.known,
         compact: Some(focus),
+        background_s: None,
+        news: Vec::new(),
         shut: &prepared.shut,
         resume: None,
     };
@@ -119,8 +121,11 @@ async fn talk(
     let finish = talk.until_finish(&[hello, line], stop).await;
     talk.calls.close().await;
     let has_ended = talk.engine.end().await;
+    if !has_ended {
+        super::rooms::stays_behind();
+    }
     log.close().await;
-    ended(has_ended, began.elapsed());
+    ended(began.elapsed());
     let finish = finish?;
     if finish.chat.is_object() {
         end.known = Some(chat::known(&finish.chat));

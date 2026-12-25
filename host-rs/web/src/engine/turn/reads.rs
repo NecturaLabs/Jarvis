@@ -29,6 +29,7 @@ use super::{
         filter::{Refusal, is_nothing},
         lines::{self, Line},
         model::completion,
+        rooms::{Showing, Task},
         told,
         tools::{NoTools, Said},
         transcript,
@@ -61,11 +62,13 @@ const PICTURE: &str = "picture";
 /// The engine's own tools that do nothing a page or the log shows.
 const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 /// What runs beside the workspace. Everything else the engine has is left out.
-const HERE: [&str; 8] = [
+const HERE: [&str; 10] = [
     "calculate",
     "list_files",
     "read_file",
     "run_command",
+    "command_output",
+    "stop_command",
     "search_files",
     "write_file",
     "no_action",
@@ -175,6 +178,8 @@ pub struct With {
     pub outside: Arc<Outside>,
     pub beside: Beside,
     pub videos: Watched,
+    /// Where it is noted what goes on beside the chat.
+    pub beside_it: Showing,
     /// The tool calls that the engine may make.
     pub calls: Option<u64>,
     pub stop: watch::Receiver<bool>,
@@ -227,6 +232,11 @@ pub struct Reads {
     /// The chat as the engine was given it, and how many exchanges before it a summary covers.
     chat: Object,
     folded: u64,
+    /// The commands that go on beside the chat, as far as the engine told.
+    pub runs: Vec<Task>,
+    /// What they told too late for the request.
+    pub news: Vec<String>,
+    pub beside_it: Showing,
     /// Whether the engine said how the request ended.
     is_over: bool,
     /// The request was stopped: nothing begins any more.
@@ -274,6 +284,7 @@ impl Reads {
             mut beside,
             videos,
             calls,
+            beside_it,
             stop,
         } = with;
         let checkpoint = asked.resume.clone().unwrap_or_default();
@@ -299,6 +310,9 @@ impl Reads {
             taken: 0,
             chat: Object::new(),
             folded: 0,
+            runs: Vec::new(),
+            news: Vec::new(),
+            beside_it,
             is_over: false,
             is_stopping: false,
             stop,
@@ -505,6 +519,14 @@ impl Reads {
                 }
             }
             Line::Alive {} => {}
+            Line::Tasks { tasks, news } => {
+                self.beside_it.shows(&tasks);
+                self.runs = tasks;
+                if !news.is_empty() {
+                    let line = json!({"type": "untold", "news": news});
+                    self.says.push(line); // It came as this request began, which takes it in now.
+                }
+            }
             Line::Finish(finish) => return self.finish(*finish).await.map(Some),
         }
         Ok(None)
@@ -887,6 +909,8 @@ impl Reads {
     /// Takes the engine's word that the request is over.
     async fn finish(&mut self, finish: lines::Finish) -> Result<Finished, Ends> {
         self.is_over = true;
+        self.beside_it.shows(&finish.tasks);
+        (self.runs, self.news) = (finish.tasks, finish.news);
         self.keeps = finish.chat.is_object().then(|| chat::known(&finish.chat));
         self.summary = self.summed(&finish.chat);
         let changed = finish.proof.get("changed"); // Before a restart, too.

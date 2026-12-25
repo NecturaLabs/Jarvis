@@ -11,6 +11,7 @@ mod lines;
 pub mod meter;
 mod network;
 mod outside;
+pub mod rooms;
 pub mod sandbox;
 mod scratch;
 mod seccomp;

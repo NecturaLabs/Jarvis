@@ -119,6 +119,10 @@ impl Engine {
         writeln!(self.process.stdin.as_mut().unwrap(), "{message}").unwrap();
     }
     fn next(&mut self, kind: &str) -> Value {
+        self.next_but(kind, "")
+    }
+    /// The next message of a kind, before which none of another comes.
+    fn next_but(&mut self, kind: &str, never: &str) -> Value {
         loop {
             let mut line = String::new();
             if self.lines.read_line(&mut line).unwrap() == 0 {
@@ -128,6 +132,7 @@ impl Engine {
                 panic!("the process ended: {why}");
             }
             let message: Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(message["type"], never, "{message}");
             if message["type"] == kind {
                 return message;
             }
@@ -450,6 +455,134 @@ fn the_other_side_ends_a_command_and_says_why() {
     );
     assert!(said.contains("An hour is over."), "{said}");
     side.join().unwrap();
+}
+
+/// A request that may leave commands running, by its number.
+fn keeping(number: usize, more: Value) -> Value {
+    let mut start = start(false);
+    start["request"] = json!(format!("r{number}"));
+    start["checks"] = json!(true);
+    start["background_s"] = json!(60);
+    start["abilities"]["wakes"] = json!(true);
+    let tools = start["tools"].as_array_mut().unwrap();
+    for name in ["command_output", "stop_command"] {
+        tools.push(json!({"name":name,"runs":"here"}));
+    }
+    for (name, value) in more.as_object().unwrap() {
+        start[name] = value.clone();
+    }
+    start
+}
+
+/// Has the model do one thing in a request and end it. Returns the result of the call and the `finish`.
+fn does(engine: &mut Engine, request: &str, name: &str, args: &Value) -> (String, Value) {
+    let say = |engine: &mut Engine, message: Value| {
+        let call = engine.next("model_call");
+        assert_eq!(call["request"], request);
+        engine.say(
+            json!({"type":"model_result","request":request,"id":call["id"],
+            "response":{"choices":[{"message":message}]}}),
+        );
+        call
+    };
+    let calls = json!([{"id":"c1","type":"function",
+        "function":{"name":name,"arguments":args.to_string()}}]);
+    say(
+        engine,
+        json!({"role":"assistant","content":"","tool_calls":calls}),
+    );
+    if name == "run_command" {
+        let asked = engine.next("check");
+        engine.say(json!({"type":"checked","request":request,"id":asked["id"],"ok":true}));
+    }
+    let call = say(
+        engine,
+        json!({"role":"assistant","content":"The command is running."}),
+    );
+    let messages = call["body"]["messages"].as_array().unwrap();
+    let mut results = messages.iter().filter(|message| message["role"] == "tool");
+    let said = results.next_back().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (said, engine.next_but("finish", "model_call"))
+}
+
+#[test]
+fn a_command_goes_on_after_its_request_and_begins_the_next_one() {
+    if !sandboxes() {
+        return;
+    }
+    let place = Place::new();
+    let mut process = place.command().spawn().unwrap();
+    let lines = BufReader::new(process.stdout.take().unwrap());
+    let mut engine = Engine { process, lines };
+    engine.say(json!({"type":"hello","versions":[2]}));
+    engine.say(keeping(1, json!({})));
+    let waits = "echo begun; until [ -e go ]; do sleep 0.05; done; echo over; exit 3";
+    let args = json!({"command":waits,"background":true});
+    let (said, finish) = does(&mut engine, "r1", "run_command", &args);
+    assert!(said.contains("Started in the background as b1"), "{said}");
+    assert!(said.contains("You are told when it ends"), "{said}");
+    assert_eq!(finish["tasks"][0]["id"], "b1", "{finish}");
+    assert_eq!(finish["outcome"], "completed");
+    // Between the requests it is told what the command printed last.
+    let shown = loop {
+        let told = engine.next("tasks");
+        if told["tasks"][0]["line"] == "begun" {
+            break told;
+        }
+    };
+    assert_eq!(shown["news"], json!([]));
+    assert_eq!(shown["tasks"][0]["command"], waits);
+
+    // The next request finds it, with a second one beside it.
+    engine.say(keeping(2, json!({})));
+    let args = json!({"id":"b1"});
+    let (said, _) = does(&mut engine, "r2", "command_output", &args);
+    assert!(
+        said.contains("begun") && said.contains("is running"),
+        "{said}"
+    );
+    engine.say(keeping(3, json!({})));
+    let args = json!({"command":"sleep 30","background":true});
+    let (said, finish) = does(&mut engine, "r3", "run_command", &args);
+    assert!(said.contains("as b2"), "{said}");
+    assert_eq!(finish["tasks"].as_array().unwrap().len(), 2);
+    engine.say(json!({"type":"stop_task","id":"b2"}));
+
+    std::fs::write(place.at("project/go"), "").unwrap();
+    let news = loop {
+        let told = engine.next("tasks");
+        if told["news"] != json!([]) {
+            assert_eq!(told["tasks"], json!([]));
+            break told["news"].clone();
+        }
+    };
+    // Who stopped the second one knows of it.
+    assert_eq!(news.as_array().unwrap().len(), 1, "{news}");
+    let text = news[0].as_str().unwrap();
+    assert!(text.contains("Background command b1 ended with exit 3") && text.contains("over"));
+
+    engine.say(keeping(4, json!({"parts":[],"news":news})));
+    let call = engine.next("model_call");
+    let messages = call["body"]["messages"].to_string();
+    assert!(
+        messages.contains("Automatic notice, not from the user"),
+        "{messages}"
+    );
+    assert!(messages.contains("ended with exit 3"));
+    engine.say(json!({"type":"model_result","request":"r4","id":call["id"],
+        "response":{"choices":[{"message":{"role":"assistant","content":"It failed."}}]}}));
+    let finish = engine.next("finish");
+    assert_eq!(finish["reply"], "It failed.");
+    assert!(finish["tasks"].is_null());
+    // News that came too late for one request wait for the next one.
+    engine.say(json!({"type":"untold","news":["Background command b9 ended."]}));
+    assert_eq!(
+        engine.next("tasks")["news"],
+        json!(["Background command b9 ended."])
+    );
 }
 
 /// Run a command that this side allows with `answer`, and return what the model is told.

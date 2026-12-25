@@ -95,6 +95,7 @@ import { MicrophoneError } from "@/lib/handsFree";
 import { openMic } from "@/lib/micStream";
 import { writeWav } from "@/lib/sound";
 import { useHandsFree } from "@/lib/useHandsFree";
+import { useTasks } from "@/lib/useTasks";
 import { forgetPages, useReloadOnReturn } from "@/lib/refreshable";
 import type { Voice } from "@/components/VoiceLine";
 import { markSteersTaken, pendingSteers, settleSteers } from "@/lib/followUps";
@@ -168,6 +169,8 @@ interface AttachedRun {
   words?: string;
   sent?: number;
   request?: string;
+  /** Nobody sent it: a command beside the chat began it. */
+  woken?: boolean;
   /** The server started it from the chat's queue: if it never starts, that is nothing to report. */
   queued?: boolean;
 }
@@ -229,6 +232,7 @@ function toChatMessages(
     id: `m-${idx}-${m.role}`,
     role: m.role,
     content: m.content,
+    woken: m.woken,
     thumbs: m.images?.length ? m.images : undefined,
     site: m.role === "assistant" && !m.stopped ? m.site : undefined,
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
@@ -2695,7 +2699,7 @@ export function App() {
         const realMsgs = messages.filter((m) => m.role === "user" || m.role === "assistant");
         if (!realMsgs.length) { showNotice("Nothing to export in this chat yet."); return; }
         const title = activeChatTitle || "Jarvis Chat";
-        const md = [`# ${title}\n`, ...realMsgs.map((m) => `## ${m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`)];
+        const md = [`# ${title}\n`, ...realMsgs.map((m) => `## ${m.woken ? "Background command" : m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`)];
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
         const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
         const url = URL.createObjectURL(blob);
@@ -2845,7 +2849,7 @@ export function App() {
     setMessages((prev) => [
       ...prev,
       ...(showsRequest
-        ? [{ id: userMsgId, role: "user" as const, content: driver.words, thumbs: sentUrls, sent: driver.sent, steers: initialSteers }]
+        ? [{ id: userMsgId, role: "user" as const, content: driver.words, woken: attach?.woken, thumbs: sentUrls, sent: driver.sent, steers: initialSteers }]
         : []),
       { id: asstMsgId, role: "assistant", content: "", streaming: true },
     ]);
@@ -3047,6 +3051,10 @@ export function App() {
           if (event.request && event.request !== reqId && isSameView()) {
             const { request } = event;
             setMessages((prev) => prev.map((m) => (m.id === asstMsgId ? { ...m, request } : m)));
+          }
+          if (event.woken && isSameView()) {
+            const words = event.message ?? "";
+            setMessages((prev) => prev.map((m) => (m.id === userMsgId ? { ...m, woken: true, content: words } : m)));
           }
           if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
         }
@@ -3573,6 +3581,7 @@ export function App() {
     }
     await submitOverrideRef.current?.(undefined, undefined, false, {
       chat: chat.id, title: chat.title, startedAt: running.started_at, words, sent, request, steers: chat.steers,
+      woken: running.woken,
     });
   }, []);
   attachRunRef.current = attachRun;
@@ -3585,6 +3594,11 @@ export function App() {
     }, 8000);
     return () => window.clearInterval(id);
   }, [runInfo, busy, refreshRun]);
+
+  const tasks = useTasks({
+    api, chat: activeChatId, busy,
+    onRun: (chat) => { if (!driverRef.current && !followScheduledRef.current) void syncQueue(chat); },
+  });
 
   // Messages wait in the server's queue and go out as soon as nothing runs: ask now and then whether that
   // began (another tab or the server's own start), so the run is read from its start.
@@ -3894,6 +3908,9 @@ export function App() {
                 apply: updatePrefs, changeEffort, save: saveProfile }}
               onStop={() => void handleStop()}
               onRemoveQueued={(id) => void removeQueued(id)}
+              tasks={tasks.view}
+              stoppingTasks={tasks.stopping}
+              onStopTask={(id) => void tasks.stop(id)}
               onSaveQueued={saveQueued}
               onSendQueued={(id) => void sendQueued(id)}
               onNewChat={startNewChat}

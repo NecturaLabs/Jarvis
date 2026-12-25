@@ -613,3 +613,22 @@ fn what_was_copied_from_the_conversations_own_marks_goes_from_an_answer() {
         assert_eq!(super::spoken(own), own);
     }
 }
+
+#[test]
+fn a_command_sent_to_the_background_did_what_was_asked() {
+    let mut guard = Guard::default();
+    guard.observe(
+        "run_command",
+        &json!({"command":"make all","background":true}),
+        &json!({"ok":true,"started":true,"exit_code":null,"task":"b1"}),
+    );
+    assert_eq!(guard.review("Done."), Ok("Done.".to_owned()));
+    // Without a task, a command that has no exit code is not known to have worked.
+    let mut guard = Guard::default();
+    guard.observe(
+        "run_command",
+        &json!({"command":"make all"}),
+        &json!({"ok":true,"started":true,"exit_code":null}),
+    );
+    assert!(guard.review("Done.").is_err());
+}

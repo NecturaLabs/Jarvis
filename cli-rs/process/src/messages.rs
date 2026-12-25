@@ -16,6 +16,14 @@ pub enum Message {
         log_level: String,
     },
     Start(Box<Start>),
+    /// End a command that runs beside the chat. It may come at any time.
+    StopTask {
+        id: String,
+    },
+    /// News that were told while a request was on its way. They wait again.
+    Untold {
+        news: Vec<String>,
+    },
     /// A part of the model's reply, as it arrives.
     ModelDelta {
         request: String,
@@ -269,6 +277,14 @@ pub struct Start {
     pub instructions: Texts,
     #[serde(default)]
     pub notes: Notes,
+    /// Commands may go on beside the chat, each for so many seconds. The process then keeps them for the
+    /// next request, and has to be kept as well.
+    #[serde(default)]
+    pub background_s: Option<u64>,
+    /// What those commands told since the last request. Alone, without parts, they begin a turn that
+    /// nobody asked for with words.
+    #[serde(default)]
+    pub news: Vec<String>,
     /// Ask the other side before each edit and command here (`check`).
     #[serde(default)]
     pub checks: bool,

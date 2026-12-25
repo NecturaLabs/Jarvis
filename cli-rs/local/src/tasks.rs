@@ -56,6 +56,8 @@ struct Shared {
     table: Mutex<Table>,
     ended: Condvar,
     listener: Mutex<Option<Listener>>,
+    /// How long one may run, if not `LONGEST`.
+    longest: Mutex<Option<Duration>>,
     /// Whether the chat may still have commands, whoever is signed in by now.
     guard: Mutex<Option<Guard>>,
     /// The user wants the command that the chat waits for in the background.
@@ -71,8 +73,27 @@ struct Table {
     cut: usize,
 }
 
+/// What a command needs for as long as it runs, such as its way out of a sandbox.
+pub(crate) trait Beside: Send {
+    /// Whether the command is to end now.
+    fn is_shut(&self) -> bool;
+    /// The command is over. Returns what the other side has to say about it.
+    fn end(self: Box<Self>) -> Option<String>;
+}
+
+/// One that runs, for whoever shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub id: String,
+    pub command: String,
+    /// The newest line that it printed, or "".
+    pub line: String,
+    pub began: Instant,
+}
+
 struct Task {
     id: String,
+    beside: Option<Box<dyn Beside>>,
     command: String,
     file: PathBuf,
     began: Instant,
@@ -87,7 +108,7 @@ struct Task {
 }
 
 struct Over {
-    /// `ended`, `stopped`, `timeout` or `too_much`.
+    /// `ended`, `stopped`, `timeout`, `too_much` or `limit`.
     how: &'static str,
     code: Option<i32>,
     took: Duration,
@@ -126,6 +147,7 @@ impl Over {
         match (self.how, self.code) {
             ("stopped", _) => format!("was stopped after {took}"),
             ("timeout", _) => format!("was stopped at its time limit of {took}"),
+            ("limit", _) => format!("was stopped after {took}: a limit was reached"),
             ("too_much", _) => format!("was stopped after {took}: it printed too much"),
             (_, Some(code)) => format!("ended with exit {code} after {took}"),
             _ => format!("ended after {took}"),
@@ -160,6 +182,13 @@ impl Tasks {
     /// What has to hold for this chat to have commands. Where it does not, they end untold.
     pub fn guard(&self, guard: Guard) {
         *lock(&self.0.guard) = Some(guard);
+    }
+    /// How long one may run from now on.
+    pub fn limit(&self, longest: Duration) {
+        *lock(&self.0.longest) = Some(longest);
+    }
+    pub(crate) fn longest(&self) -> Duration {
+        lock(&self.0.longest).unwrap_or(LONGEST)
     }
     fn permitted(&self) -> bool {
         let guard = lock(&self.0.guard).clone();
@@ -207,6 +236,23 @@ impl Tasks {
         running
             .map(|task| (task.id.clone(), task.command.clone(), task.how()))
             .collect()
+    }
+
+    /// The same for whoever shows them, with the newest line of each.
+    pub fn shown(&self) -> Vec<Shown> {
+        let table = lock(&self.0.table);
+        let running = table.tasks.iter().filter(|task| task.running());
+        let shown = running.map(|task| Shown {
+            id: task.id.clone(),
+            command: task.command.clone(),
+            line: if task.private {
+                String::new()
+            } else {
+                newest(&task.file)
+            },
+            began: task.began,
+        });
+        shown.collect()
     }
 
     /// Stop one by its ID. Whether it ran.
@@ -264,6 +310,25 @@ impl Tasks {
         })
     }
 
+    /// Keeps what a command needs until it is over.
+    pub(crate) fn holds(&self, id: &str, beside: Box<dyn Beside>) {
+        let mut table = lock(&self.0.table);
+        let task = table.tasks.iter_mut().find(|task| task.id == id);
+        match task.filter(|task| task.running()) {
+            Some(task) => task.beside = Some(beside),
+            None => {
+                drop(table);
+                beside.end();
+            }
+        }
+    }
+    fn is_shut(&self, id: &str) -> bool {
+        let table = lock(&self.0.table);
+        let task = table.tasks.iter().find(|task| task.id == id);
+        task.and_then(|task| task.beside.as_ref())
+            .is_some_and(|beside| beside.is_shut())
+    }
+
     /// Take a command over. Returns its ID.
     pub(crate) fn add(&self, moving: Moving) -> String {
         let stop = Arc::new(AtomicBool::new(false));
@@ -274,6 +339,7 @@ impl Tasks {
         stop.store(table.closed, Ordering::Release);
         table.tasks.push(Task {
             id: id.clone(),
+            beside: None,
             command: moving.command.clone(),
             file: moving.output.path().to_owned(),
             began: moving.began,
@@ -296,6 +362,7 @@ impl Tasks {
     fn keep(&self, id: &str, mut moving: Moving, stop: &AtomicBool) {
         let mut watched = moving.watch.take().map(Watched::new);
         let mut asked = Instant::now();
+        let longest = self.longest();
         let (how, code) = loop {
             // Looked at first, so that all it printed is told before its end.
             let status = (moving.child.as_mut()).map(|child| moving.tree.ended(child));
@@ -317,7 +384,7 @@ impl Tasks {
                 None if !moving.tree.alive() => break ("ended", None),
                 _ => {}
             }
-            let long = moving.began.elapsed() >= LONGEST && moving.child.is_some();
+            let long = moving.began.elapsed() >= longest && moving.child.is_some();
             let shut = asked.elapsed() >= ASKED_EVERY && {
                 asked = Instant::now();
                 !(moving.standing)() || !self.permitted()
@@ -328,6 +395,8 @@ impl Tasks {
                 "timeout"
             } else if moving.output.too_much() {
                 "too_much"
+            } else if self.is_shut(id) {
+                "limit"
             } else {
                 std::thread::sleep(PAUSE);
                 continue;
@@ -342,7 +411,14 @@ impl Tasks {
             took: moving.began.elapsed(),
         };
         let state = over.state();
-        let last = if moving.private {
+        let beside = {
+            let mut table = lock(&self.0.table);
+            let task = table.tasks.iter_mut().find(|task| task.id == id);
+            task.and_then(|task| task.beside.take())
+        };
+        // Asked without the lock: the other side may take a moment.
+        let said = beside.and_then(|beside| beside.end());
+        let mut last = if moving.private {
             HIDDEN.into()
         } else {
             match moving.output.tail(LAST_WORDS) {
@@ -353,6 +429,9 @@ impl Tasks {
                 }
             }
         };
+        if let Some(said) = said {
+            last = format!("{said}\n{last}");
+        }
         let mut table = lock(&self.0.table);
         let closed = table.closed;
         let Some(task) = table.tasks.iter_mut().find(|task| task.id == id) else {
@@ -472,12 +551,24 @@ pub(crate) fn pattern(words: &str) -> Result<Regex> {
         .map_err(|_| Error::invalid("watch is no regular expression, or too large a one."))
 }
 
-/// Ends the commands with the chat they belong to.
-pub(crate) struct Owner(pub Tasks);
+/// Ends the commands with the chat they belong to, unless they are kept elsewhere, too.
+pub(crate) struct Owner(pub Tasks, pub bool);
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.0.close();
+        if self.1 {
+            self.0.close();
+        }
     }
+}
+
+/// The newest line that says anything, of the end of a file.
+fn newest(file: &Path) -> String {
+    let length = Output::length(file);
+    let (tail, _) = Output::read(file, length.saturating_sub(600), 600);
+    let mut lines = tail.rsplit(['\n', '\r']);
+    let line = lines.find(|line| !line.trim().is_empty());
+    let line = line.unwrap_or_default().trim();
+    line.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
 impl Local {
@@ -585,5 +676,12 @@ fn told(table: &mut Table, id: &str, budget: usize) -> Value {
 
 /// The folder that holds what commands print.
 pub(crate) fn folder(scratch: Option<&Path>) -> PathBuf {
-    scratch.map_or_else(std::env::temp_dir, |scratch| scratch.join(PRINTED))
+    if let Some(scratch) = scratch {
+        return scratch.join(PRINTED);
+    }
+    let folder = std::env::temp_dir();
+    // It may be a link itself, and what is printed is read through none.
+    #[cfg(unix)]
+    let folder = folder.canonicalize().unwrap_or(folder);
+    folder
 }

@@ -193,6 +193,10 @@ pub fn run(sources: &str) -> ExitCode {
         }
     };
     let link = Link::open();
+    if place.is_some() {
+        let link = link.clone();
+        std::thread::spawn(move || link.watch());
+    }
     #[cfg(unix)]
     match Signals::new([SIGTERM, SIGINT, SIGHUP]) {
         Ok(mut signals) => {
@@ -212,6 +216,7 @@ pub fn run(sources: &str) -> ExitCode {
             link.finish(&request, done);
         }
         if let Some(code) = link.ended() {
+            link.tasks.close();
             return code;
         }
     }

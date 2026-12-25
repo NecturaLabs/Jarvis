@@ -564,6 +564,20 @@ site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.s
 files such as `secrets.yaml`),
 and a site that links to one does not publish.
 
+### Commands beside the chat
+
+A command that is not over in time goes on in the background, and Jarvis can start a long build or job there at once. It runs for up
+to 4 hours, or 1 hour for a tester, within the limits of every other command, in at most 3 chats of an account at a time.
+The chat lists what runs, with the newest line and a **Stop** button; other tabs show the same.
+
+When such a command ends, Jarvis goes on by itself, also with the page closed. The chat shows what began that reply. What you
+sent goes first and takes the news along. These replies count toward usage like any other, and after 20 in a row Jarvis
+waits for you. Deleting the chat, revoking the account, maintenance and a restart end its commands. After a restart
+the chat names those that were cut.
+
+Each command has a network of its own, so a server is reachable only by the command that started it. While no reply is
+being written, a command reaches only hosts that were allowed when the last one ended.
+
 ### Conditional changes
 
 All chats in a profile use the same workspace. A targeted edit needs its exact unique passage

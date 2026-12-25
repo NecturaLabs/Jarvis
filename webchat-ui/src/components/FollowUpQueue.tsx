@@ -254,7 +254,7 @@ export function FollowUpQueue({
                             <span>Send now</span>
                           </button>
                         ) : null}
-                        <button
+                        {item.kind === "woken" ? null : <><button
                           type="button"
                           data-queue-action="edit"
                           onClick={() => onEdit(item.id)}
@@ -273,7 +273,7 @@ export function FollowUpQueue({
                           className={ICON_BUTTON}
                         >
                           <X className="size-3.5" aria-hidden="true" />
-                        </button>
+                        </button></>}
                       </div>
                     </>
                   )}

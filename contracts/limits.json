@@ -215,7 +215,8 @@
   },
   "command": {
     "connections_a_minute": 300,
-    "processor_min_per_h": 60
+    "processor_min_per_h": 60,
+    "turns_alone": 20
   },
   "look_up": {
     "bytes": 16384,

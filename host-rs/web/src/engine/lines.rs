@@ -26,6 +26,8 @@ const CATEGORIES: [&str; 18] = CHOICES.at("step_category").list();
 const MAINTENANCE: &str = TEXTS.at("service").at("maintenance").words();
 const INTERRUPTED: &str = TEXTS.at("service").at("interrupted").words();
 
+use super::rooms::Task;
+
 /// The sandbox wrote something that is not the engine's, or the engine gave up.
 #[derive(Debug, PartialEq)]
 pub struct NotTheEngine;
@@ -75,6 +77,12 @@ pub enum Line {
         id: Option<String>,
     },
     Alive {},
+    /// The commands that go on beside the chat, and news that came too early for this request.
+    Tasks {
+        tasks: Vec<Task>,
+        #[serde(default)]
+        news: Vec<String>,
+    },
     Finish(Box<Finish>),
 }
 
@@ -106,6 +114,11 @@ pub struct Finish {
     /// Whether a chat that was to be summed up has a new summary.
     #[serde(default)]
     pub compacted: bool,
+    /// Commands that go on beside the chat.
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub news: Vec<String>,
     #[serde(default)]
     pub receipts: Vec<Object>,
     #[serde(default)]
@@ -147,7 +160,8 @@ pub fn read(line: &[u8], request: &str, is_stopping: bool) -> Result<Option<Line
     if head.r#type == "hello" {
         return Ok(None);
     }
-    if head.request != request {
+    // What goes on beside the chat belongs to no request.
+    if head.request != request && head.r#type != "tasks" {
         return Err(NotTheEngine); // An `error` names none.
     }
     let line: Line = read_json(line).ok_or(NotTheEngine)?;
@@ -173,10 +187,21 @@ pub fn read(line: &[u8], request: &str, is_stopping: bool) -> Result<Option<Line
             | Line::Audit { .. }
             | Line::Steered { .. }
             | Line::Cancel { .. }
+            | Line::Tasks { .. }
             | Line::Finish(_)
     );
     let counts = !matches!(line, Line::Alive {}) && (is_last || !is_stopping);
     Ok(counts.then_some(line))
+}
+
+/// Whether an engine that has no request only says that it is there.
+pub fn is_idle(line: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Head {
+        r#type: String,
+    }
+    let head: Option<Head> = serde_json::from_slice(line).ok();
+    head.is_some_and(|head| ["alive", "audit", "steered", "event"].contains(&&*head.r#type))
 }
 
 /// How a call ended in the chat's own words, from the engine's `result` event.

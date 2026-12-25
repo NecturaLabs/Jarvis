@@ -55,6 +55,7 @@ impl Programs for Scripts {
                 shared,
                 shut: shut::Shut::new(&deny, &workspace)?.told(),
                 may_run,
+                sees: Vec::new(),
             })
         })
     }
@@ -177,6 +178,7 @@ impl Place {
             networks: "/nonexistent".into(),
             filters: folder.path().join("filters"),
             meters: Arc::new(meter::tests::meters(i64::MAX).1),
+            rooms: Arc::default(),
         };
         Self {
             folder,
@@ -1709,4 +1711,94 @@ async fn a_chat_that_is_not_summed_up_keeps_what_it_had() {
         assert_eq!(how, ends, "{script}");
         assert_eq!(place.summary.lock().unwrap().take(), None, "{script}");
     }
+}
+
+/// Whoever hears of the commands beside the chats, and whether their account may go on.
+struct Ears(Arc<std::sync::atomic::AtomicBool>);
+
+impl rooms::Hears for Ears {
+    fn news(&self, _: &rooms::Key, _: Vec<String>) {}
+
+    fn may_go_on(&self, _: &str) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Nothing of a chat runs on once it may not, also where its engine does not hear that it is to end.
+#[tokio::test]
+async fn what_goes_on_beside_a_chat_ends_with_its_right_to() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const STAYS: &str = r#"echo $$ > "$HEARD.pid"
+say '"type": "finish", "outcome": "completed", "reply": "It runs.", "tasks": [{"id": "b1", "command": "make"}]'
+exec <&-; while :; do sleep 0.05; done"#;
+    for why in ["access", "chat", "account", "server"] {
+        let place = Place::new(STAYS).await;
+        let may = Arc::new(AtomicBool::new(true));
+        let rooms = &place.server.rooms;
+        rooms.begins(place.folder.path(), Box::new(Ears(may.clone())));
+        place.ends(place.asked(), None).await;
+        let key = ("p1".to_owned(), place.asked().session);
+        let pid = fs::read_to_string(place.folder.path().join("p1/heard.pid")).unwrap();
+        let process = PathBuf::from(format!("/proc/{}", pid.trim()));
+        assert_eq!(rooms.of(&key).0[0].command, "make");
+        tokio::time::sleep(Duration::from_millis(1200)).await; // it was asked, and may
+        assert!(process.exists() && rooms.of(&key).0.len() == 1, "{why}");
+        match why {
+            "access" => may.store(false, Ordering::Relaxed),
+            "chat" => rooms.end("p1", Some(&key.1), false),
+            "account" => rooms.end("p1", None, false),
+            _ => rooms.end_all(),
+        }
+        let ends = async {
+            while process.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(PATIENCE, ends)
+            .await
+            .unwrap_or_else(|_| panic!("it goes on: {why}"));
+        assert_eq!(rooms.of(&key).0, [], "{why}");
+        assert_eq!(rooms.news(&key).len(), usize::from(why == "server"));
+    }
+}
+
+#[tokio::test]
+async fn an_account_without_room_keeps_no_command_that_takes_too_long() {
+    for (is_owner, others, seconds) in [
+        (false, 0, json!(3600)),
+        (true, 2, json!(14400)),
+        (false, 3, Value::Null),
+        (true, 3, Value::Null),
+    ] {
+        let place = Place::new(DONE).await;
+        let (task, mut open) = (json!([{"id": "b1", "command": "make"}]), Vec::new());
+        for other in 0..others {
+            let (room, orders) = rooms::Room::new();
+            let key = ("p1".to_owned(), format!("other-{other}"));
+            let tasks = serde_json::from_value(task.clone()).unwrap();
+            place.server.rooms.shows(&key, &room, tasks);
+            open.push(orders);
+        }
+        let asked = TurnAsked {
+            is_owner,
+            ..place.asked()
+        };
+        place.ends(asked, None).await;
+        assert_eq!(place.heard()[1]["background_s"], seconds, "{others}");
+    }
+}
+
+#[tokio::test]
+async fn what_an_engine_that_breaks_takes_with_it_is_told_to_the_next_request() {
+    let breaks = r#"say '"type": "tasks", "tasks": [{"id": "b1", "command": "make"}]'"#;
+    let place = Place::new(breaks).await;
+    let rooms = &place.server.rooms;
+    let may = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    rooms.begins(place.folder.path(), Box::new(Ears(may)));
+    let (how, _) = place.ends(place.asked(), None).await;
+    assert!(matches!(how, How::Failed { .. }));
+    let key = ("p1".to_owned(), place.asked().session);
+    let (running, cut) = rooms.of(&key);
+    assert_eq!((running.len(), &*cut[0].command), (0, "make"));
+    assert!(rooms.news(&key)[0].contains("b1"));
 }

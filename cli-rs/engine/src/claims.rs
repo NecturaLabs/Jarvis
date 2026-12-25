@@ -101,7 +101,10 @@ impl Guard {
         let kind = self.given.kind(name);
         let ok = result["ok"] == true
             && result["uncertain"] != true
-            && (kind != "run_command" || result["exit_code"] == 0);
+            && (kind != "run_command"
+                || result["exit_code"] == 0
+                // It goes on in the background, as it was asked to.
+                || result["task"].is_string());
         self.worked |= ok;
         if matches!(kind, "read_file" | "web_read" | "reddit_read")
             && ok

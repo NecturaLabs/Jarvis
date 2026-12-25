@@ -4,6 +4,7 @@ use std::{fs, sync::LazyLock};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_contracts::CHOICES;
+use jarvis_engine::agent::news_of;
 use jarvis_settings::definition::DEFINITION;
 use serde_json::{Map, Value, json};
 
@@ -47,11 +48,13 @@ const MARGIN_S: f64 = 120.0;
 const ZONE: &str = "/etc/localtime";
 const ZONES: &str = "/usr/share/zoneinfo";
 /// The tools of the engine that run beside the workspace.
-pub const HERE: [&str; 8] = [
+pub const HERE: [&str; 10] = [
     "calculate",
     "list_files",
     "read_file",
     "run_command",
+    "command_output",
+    "stop_command",
     "search_files",
     "write_file",
     "no_action",
@@ -222,6 +225,10 @@ pub struct Start<'a> {
     /// Only the chat is summed up, with this kept in mind. No tool is offered then.
     pub compact: Option<&'a str>,
     pub shut: &'a Value,
+    /// How long a command may go on beside the chat, if it may.
+    pub background_s: Option<u64>,
+    /// What those of earlier requests had to tell.
+    pub news: Vec<String>,
     /// What a request goes on with that a restart cut.
     pub resume: Option<Value>,
 }
@@ -230,7 +237,9 @@ impl Start<'_> {
     /// The line. `said` is what the profile's own Jarvis is told and may do.
     pub fn line(self, budgets: &Budgets, said: &Object) -> Value {
         let part = |text: &str, origin: &str| json!({"text": text, "origin": origin});
-        let words = self.words.iter().map(|text| part(text, "user"));
+        // What began by itself has no words of the user.
+        let words = self.words.iter().filter(|text| news_of(text).is_none());
+        let words = words.map(|text| part(text, "user"));
         let parts: Vec<_> = words
             .chain(self.beside.iter().map(|text| part(text, "own")))
             .collect();
@@ -255,11 +264,14 @@ impl Start<'_> {
                 "outside": "web",
                 "unattended": true,
                 "waits": true,
+                "wakes": true,
                 "streams": true,
                 "steps": true,
                 "checkpoints": true,
                 "pictures": self.sees,
             },
+            "background_s": self.background_s,
+            "news": self.news,
             "limits": limits(budgets, self.shell_s),
             "chat": {"data": self.chat, "meta": Value::from_iter(meta)},
             "timezone": if self.timezone.is_empty() { timezone() } else { self.timezone.to_owned() },
@@ -315,7 +327,10 @@ pub fn name(definition: &Value) -> Option<&str> {
 
 /// The tools of a request: the engine's own but for those shut, then those that run beside it.
 fn tools(said: &Object) -> Vec<Value> {
-    let is_shut = |name: &str| said.get("without").is_some_and(|it| it.get(name).is_some());
+    let is_out = |name: &str| said.get("without").is_some_and(|it| it.get(name).is_some());
+    // Without commands there are none to read or to stop, and the engine takes neither tool alone.
+    let of_commands = |name: &str| matches!(name, "command_output" | "stop_command");
+    let is_shut = |name: &str| is_out(name) || of_commands(name) && is_out("run_command");
     let here = HERE.into_iter().filter(|name| !is_shut(name)).map(|name| {
         let mut tool = json!({"name": name, "runs": "here"});
         let words = said.get("described").and_then(|it| it.get(name));

@@ -353,6 +353,15 @@ impl Confined {
     }
 }
 
+impl crate::tasks::Beside for Confined {
+    fn is_shut(&self) -> bool {
+        self.way_out.as_ref().is_some_and(WayOut::is_shut)
+    }
+    fn end(self: Box<Self>) -> Option<String> {
+        Self::end(*self)
+    }
+}
+
 /// The way out of one command. The other side closes it when this connection ends.
 struct WayOut {
     line: BufReader<UnixStream>,

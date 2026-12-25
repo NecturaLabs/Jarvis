@@ -885,7 +885,8 @@ def test_a_command_gets_nothing_of_this_pc_but_the_workspace(
     )
     assert found["hardware"] == dict.fromkeys(("cpuinfo", "meminfo", "version", "partitions"), 0)
     assert found["files"] == 512
-    assert 290 <= found["seconds"] <= 300  # what is left of its time
+    # What is left of its time: it may go on beside the chat.
+    assert 3590 <= found["seconds"] <= 3600
     assert found["address_space"] == -1  # Node reserves more than it uses
     assert set(found["hosts"][1::2]) == {"localhost"}
     assert (found["pictures"], found["packages"]) == (True, False)

@@ -10,6 +10,7 @@ use std::{
 };
 
 use jarvis_contracts::LIMITS;
+use jarvis_engine::agent::woken_by;
 pub use jarvis_records::{COLD, TRANSCRIPT, TRANSCRIPTS, is_session, new_session};
 use rusqlite::{OptionalExtension as _, Row, Transaction, params, types::ValueRef};
 use serde_json::{Map, Value, json};
@@ -473,6 +474,10 @@ impl Rows {
         for turn in &self.turns {
             let seq = turn.seq;
             let mut asked = json!({"role": "user", "content": turn.message});
+            if let Some(news) = woken_by(&turn.message) {
+                asked["content"] = news.into();
+                asked["woken"] = true.into();
+            }
             if let Some(at) = self.sent.get(&seq).filter(|at| **at > 0) {
                 asked["sent"] = (*at).into();
             }

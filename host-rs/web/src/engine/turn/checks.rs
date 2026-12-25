@@ -2,12 +2,21 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use jarvis_contracts::TEXTS;
 use serde_json::{Map, Value, json};
 use tokio::task::{Id, JoinSet};
 
 use super::{
-    super::network::Network, actions::Actions, allowed::Allowed, beside::enough, kept::Kept,
-    lookups::Lookups, reads::UNCHECKED,
+    super::{
+        network::Network,
+        rooms::{Key, Rooms},
+    },
+    actions::Actions,
+    allowed::Allowed,
+    beside::enough,
+    kept::Kept,
+    lookups::Lookups,
+    reads::UNCHECKED,
 };
 
 type Object = Map<String, Value>;
@@ -15,6 +24,7 @@ type Object = Map<String, Value>;
 /// The engine asks one at a time.
 const MOST: usize = 4;
 const RUN: &str = "run_command";
+const FULL: &str = TEXTS.at("command").at("full").words();
 
 /// More questions are open than an engine ever asks at once, or one has this name.
 #[derive(Debug, PartialEq)]
@@ -25,7 +35,10 @@ pub struct Decides {
     pub allowed: Arc<Allowed>,
     pub actions: Arc<Actions>,
     pub lookups: Arc<Lookups>,
-    pub network: Network,
+    pub network: Arc<Network>,
+    /// The commands that go on beside chats, and this one.
+    pub rooms: Arc<Rooms>,
+    pub key: Key,
     /// Why no command may run, if so.
     pub no_command: Option<&'static str>,
 }
@@ -54,6 +67,12 @@ impl Decides {
         }
         if let Some(why) = self.network.is_worked_out().filter(|_| name == RUN) {
             return no(&why, "blocked");
+        }
+        if name == RUN
+            && args.get("background") == Some(&true.into())
+            && !self.rooms.has_room(&self.key)
+        {
+            return no(FULL, "blocked");
         }
         if let Some(why) = enough(&self.lookups, kept, name).await {
             return no(why, "blocked"); // The model need not read the user's words for this.
@@ -113,6 +132,11 @@ impl Checks {
     /// Lets no command out to the web any more, also none that had its yes.
     pub fn shut(&self) {
         self.decides.network.shut();
+    }
+
+    /// Lets no command begin any more, while others go on beside the chat.
+    pub fn rests(&self) {
+        self.decides.network.rests();
     }
 
     /// Puts a question. The model may be asked for the answer, which `next` gives.

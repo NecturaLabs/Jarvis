@@ -14,6 +14,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   command there, and the status shows the newest line of a command
   ([ADR 0090](docs/adr/0090-commands-run-beside-the-chat.md)). This replaces the sandboxed background run of Python unit
   tests; `background_checks` under `[client]` has no effect any more.
+- In Jarvis Web commands can go on beside a chat, too: a long build or job, for up to 4 hours, or 1 hour for a tester.
+  When one ends, Jarvis goes on by itself, also with the page closed, and the chat shows what began that reply. What you send goes
+  first. The page lists what runs, with its newest line and a button to stop it, and says which commands a restart
+  cut. After 20 such replies in a row Jarvis waits for you
+  ([ADR 0091](docs/adr/0091-commands-run-beside-a-web-chat.md)).
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.
 - In the terminal client Jarvis can copy a file of any kind, up to 50 MB, from your computer to your files in Jarvis Web or

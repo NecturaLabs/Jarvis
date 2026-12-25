@@ -10,9 +10,12 @@ import {
   Plus,
   Square,
   X,
+  SquareTerminal,
 } from "@/lib/icons";
 import { EffortPicker, DraftEffort } from "@/components/EffortPicker";
+import { BackgroundTasks } from "@/components/BackgroundTasks";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
+import type { TasksView } from "@/lib/tasks";
 import { NoticeLine } from "@/components/NoticeLine";
 import { LimitNotice } from "@/components/UsageView";
 import { LoadError } from "@/components/ui/load-error";
@@ -121,6 +124,10 @@ interface ChatViewProps {
   /** Save a queued message's new words in place; false when they could not be saved. */
   onSaveQueued: (id: string, text: string) => Promise<boolean>;
   onRemoveQueued: (id: string) => void;
+  /** The commands that go on beside this chat. */
+  tasks: TasksView;
+  stoppingTasks: ReadonlySet<string>;
+  onStopTask: (id: string) => void;
   onNewChat: () => void;
   onAttachFiles: (files: File[]) => void;
   onRemoveImage: (localId: string) => void;
@@ -319,6 +326,15 @@ export const MessageRow = React.memo(function MessageRow({
     );
   }
 
+  if (msg.role === "user" && msg.woken) {
+    return (
+      <li className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
+        <SquareTerminal className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+        <p dir="auto" className="m-0 min-w-0 whitespace-pre-line break-words">{msg.content || "A background command has news"}</p>
+      </li>
+    );
+  }
+
   if (msg.role === "user") {
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
@@ -508,6 +524,9 @@ export function ChatView({
   onSendQueued,
   onSaveQueued,
   onRemoveQueued,
+  tasks,
+  stoppingTasks,
+  onStopTask,
   onNewChat,
   onAttachFiles,
   onRemoveImage,
@@ -627,7 +646,7 @@ export function ChatView({
     let last = "";
     return messages.map((msg) => {
       const before = last;
-      if (msg.role === "user") last = msg.content;
+      if (msg.role === "user" && !msg.woken) last = msg.content;
       return before;
     });
   }, [messages]);
@@ -637,7 +656,7 @@ export function ChatView({
     let next: string | undefined;
     return messages.map((_, i) => messages[messages.length - 1 - i]).map((msg) => {
       const after = next;
-      if (msg.role === "user") next = msg.content;
+      if (msg.role === "user" && !msg.woken) next = msg.content;
       return after;
     }).reverse();
   }, [messages]);
@@ -1041,6 +1060,8 @@ export function ChatView({
               phase={running?.label || (reply?.content ? "Replying…" : undefined)}
               lang={detectReplyLanguage(liveRequest?.content ?? "")} reduceMotion={reduceMotion} />
           )}
+
+          <BackgroundTasks view={tasks} stopping={stoppingTasks} onStop={onStopTask} />
 
           <FollowUpQueue
             compact={isMobileLayout}

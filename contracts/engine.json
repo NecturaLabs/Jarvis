@@ -75,6 +75,10 @@
       },
       "optional": {
         "prime": true,
+        "background_s": 3600,
+        "news": [
+          "Background command b1 ended with exit 0 after 2 min."
+        ],
         "log_request": "0f3c5a7e9b1d2f4a",
         "compact": "the harbour",
         "pictures": [
@@ -255,6 +259,20 @@
       },
       "optional": {}
     },
+    "stop_task": {
+      "required": {
+        "id": "b1"
+      },
+      "optional": {}
+    },
+    "untold": {
+      "required": {
+        "news": [
+          "Background command b1 ended with exit 0 after 2 min."
+        ]
+      },
+      "optional": {}
+    },
     "revoked": {
       "required": {
         "request": "r1"
@@ -388,12 +406,37 @@
       },
       "optional": {}
     },
+    "tasks": {
+      "required": {
+        "tasks": [
+          {
+            "id": "b1",
+            "command": "make",
+            "line": "Compiling",
+            "seconds": 12
+          }
+        ],
+        "news": []
+      },
+      "optional": {}
+    },
     "finish": {
       "required": {
         "request": "r1",
         "outcome": "completed"
       },
       "optional": {
+        "tasks": [
+          {
+            "id": "b1",
+            "command": "make",
+            "line": "Compiling",
+            "seconds": 12
+          }
+        ],
+        "news": [
+          "Background command b1 ended with exit 0 after 2 min."
+        ],
         "reply": "Hello",
         "compacted": true,
         "primed": true,

@@ -154,7 +154,7 @@ impl Meter {
             let words = "What a command sent and fetched was not counted";
             Event::new(Level::Error, "web.uncounted", words)
                 .code("account", &self.profile)
-                .error(format_args!("{:?}", error.root_cause().to_string().len()))
+                .error(error.root_cause())
                 .write();
             Some(UNCOUNTED.to_owned())
         });

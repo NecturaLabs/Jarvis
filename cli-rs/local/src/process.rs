@@ -214,7 +214,17 @@ impl Output {
         self.keep = keep;
     }
     fn len(&self) -> u64 {
-        std::fs::metadata(&self.path).map_or(0, |file| file.len())
+        Self::length(&self.path)
+    }
+    pub(crate) fn length(path: &Path) -> u64 {
+        let length = Self::opened(path).and_then(|file| Ok(file.metadata()?.len()));
+        length.unwrap_or(0)
+    }
+    /// The command can put another thing at this name: a link to what it may not read itself, or a pipe
+    /// that never ends.
+    fn opened(path: &Path) -> io::Result<File> {
+        let (folder, name) = crate::storage::split(path)?;
+        Dir::open(folder, false)?.regular(name)
     }
     pub(crate) fn too_much(&self) -> bool {
         self.len() > TOO_MUCH
@@ -225,7 +235,7 @@ impl Output {
     }
     pub(crate) fn read(path: &Path, at: u64, most: u64) -> (String, u64) {
         let mut bytes = vec![];
-        let read = File::open(path).and_then(|mut file| {
+        let read = Self::opened(path).and_then(|mut file| {
             file.seek(SeekFrom::Start(at))?;
             file.take(most).read_to_end(&mut bytes)
         });
@@ -451,7 +461,12 @@ impl Local {
         }
         #[cfg(target_os = "linux")]
         if let Some(rules) = &self.confinement {
-            let left = deadline.duration_since(Instant::now());
+            // What goes on beside the chat has its time for that.
+            let left = if self.keeps {
+                self.tasks.0.longest()
+            } else {
+                deadline.duration_since(Instant::now())
+            };
             let mut confined = match rules.command(stage, left, &self.reach) {
                 Ok(ready) => ready,
                 Err(_) => {
@@ -467,8 +482,16 @@ impl Local {
             let (command, is_shut) = confined.parts();
             let result = self.launch(command, way, deadline, cancel, &is_shut);
             drop(is_shut);
+            let said = if let Some(id) = &result.task {
+                self.tasks.0.holds(id, Box::new(confined));
+                None
+            } else {
+                confined.end()
+            };
+            let notes = [self.reach.said(said), result.note.clone()];
+            let notes: Vec<_> = notes.into_iter().flatten().collect();
             return Exit {
-                note: self.reach.said(confined.end()),
+                note: (!notes.is_empty()).then(|| notes.join("\n")),
                 ..result
             };
         }
@@ -542,8 +565,7 @@ impl Local {
         } else {
             self.attend(&mut child, &tree, &output, deadline, cancel, is_shut)
         };
-        // In a sandbox a command ends with its request.
-        let stays = !self.hosted;
+        let stays = self.keeps;
         let printed = |output: &Output| output.from(0, u64::MAX).0;
         let shown = |output: &Output| {
             if way.private {
@@ -706,5 +728,42 @@ impl Local {
             }
         }
         unreachable!("a validated command has a stage")
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn what_a_command_puts_at_its_output_is_not_read() {
+        let place = tempfile::tempdir().unwrap();
+        let place = place.path().canonicalize().unwrap();
+        let (scratch, private) = (place.join("scratch"), place.join("private"));
+        fs::create_dir(&private).unwrap();
+        let output = Output::new(Some(&scratch)).unwrap();
+        let path = output.path().to_owned();
+        let secret = private.join(path.file_name().unwrap());
+        fs::write(&secret, "secret").unwrap();
+        let read = || (output.from(0, u64::MAX).0, output.tail(100), output.len());
+        fs::write(&path, "printed").unwrap();
+        assert_eq!(read(), ("printed".to_owned(), "printed".to_owned(), 7));
+
+        let nothing = (String::new(), String::new(), 0);
+        fs::remove_file(&path).unwrap();
+        symlink(&secret, &path).unwrap();
+        assert_eq!(read(), nothing);
+        fs::remove_file(&path).unwrap();
+        mknodat(CWD, &path, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+        assert_eq!(read(), nothing); // and nobody waits for it
+        fs::remove_file(&path).unwrap();
+        let folder = path.parent().unwrap();
+        fs::remove_dir(folder).unwrap();
+        symlink(&private, folder).unwrap();
+        assert_eq!(read(), nothing);
+        drop(output);
+        assert_eq!(fs::read_to_string(secret).unwrap(), "secret");
     }
 }

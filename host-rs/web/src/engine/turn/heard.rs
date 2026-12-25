@@ -83,7 +83,7 @@ impl Unheard {
 pub fn origin(name: &str) -> Option<&'static str> {
     match name {
         "list_files" | "read_file" | "search_files" => Some(FILE),
-        "run_command" => Some(SHELL),
+        "run_command" | "command_output" | "stop_command" => Some(SHELL),
         _ => None,
     }
 }

@@ -13,6 +13,7 @@ use std::{
 };
 
 use jarvis_contracts::{Json, LIMITS, is_effort};
+use jarvis_engine::agent::{news_of, woken, woken_by};
 use jarvis_program::{
     log::{Event, Level},
     pyjson,
@@ -45,6 +46,8 @@ pub enum Kind {
     Message,
     /// Sums up the chat so far.
     Compact,
+    /// Nobody sent it: a command beside the chat has something to tell. Its text is `agent::woken`.
+    Woken,
 }
 
 /// A message that waits, and how its reply is made.
@@ -100,8 +103,11 @@ impl Queued {
             "id": self.id,
             "text": request_words(&self.text, self.images.len()).0,
         });
-        if self.kind == Kind::Compact {
+        if self.kind != Kind::Message {
             shown["kind"] = json!(self.kind);
+        }
+        if let Some(news) = woken_by(&self.text) {
+            shown["text"] = news.into();
         }
         shown
     }
@@ -121,11 +127,16 @@ impl Queued {
         let kind = match raw.get("kind").map(Value::as_str) {
             None | Some(Some("message")) => Kind::Message,
             Some(Some("compact")) => Kind::Compact,
+            Some(Some("woken")) => Kind::Woken,
             Some(_) => return None,
         };
         let text = words("text")?;
         let is_empty = strip(text).is_empty() && images.is_empty();
-        let is_odd = kind == Kind::Compact && (!images.is_empty() || !is_compact(text));
+        let is_odd = match kind {
+            Kind::Message => false,
+            Kind::Compact => !images.is_empty() || !is_compact(text),
+            Kind::Woken => !images.is_empty() || news_of(text).is_none(),
+        };
         if is_empty || is_odd || text.chars().count() > LONGEST || images.len() > MOST_PICTURES {
             return None;
         }
@@ -310,6 +321,35 @@ impl Queues {
         added.ok_or(Full)
     }
 
+    /// Has a turn begin for news, behind all that the user sent. One that waits already tells them, too.
+    pub fn tells(&self, profile: &str, chat: &str, mut item: Queued) -> Result<(), Full> {
+        let news = news_of(&item.text);
+        let before = self.take_news(profile, chat);
+        let news = before
+            .into_iter()
+            .chain(news)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        // A `<` takes four characters there.
+        item.text = woken(&news.chars().take(LONGEST / 5).collect::<String>());
+        item.kind = Kind::Woken;
+        self.add(profile, chat, item, Place::Last)
+    }
+
+    /// Takes the news that wait for a turn of their own: a message of the user takes them along.
+    pub fn take_news(&self, profile: &str, chat: &str) -> Vec<String> {
+        let taken = self.change(profile, |chats| {
+            let found = named(chats, chat)?;
+            let woken = found.items.extract_if(.., |item| item.kind == Kind::Woken);
+            let news: Vec<_> = woken.filter_map(|item| news_of(&item.text)).collect();
+            if found.items.is_empty() {
+                chats.retain(|found| found.id != chat);
+            }
+            (!news.is_empty()).then_some(news)
+        });
+        taken.unwrap_or_default()
+    }
+
     /// Keeps an entry for the request that takes it, until another file has it (`let_go`).
     pub fn lend(&self, profile: &str, chat: &str, item: Queued) {
         self.change_all(profile, |account| {
@@ -377,7 +417,12 @@ impl Queues {
         let edited = self.change(profile, |chats| {
             let items = &mut named(chats, chat)?.items;
             let item = items.iter_mut().find(|item| item.id == id)?;
-            if item.kind == Kind::Compact && !is_compact(words) {
+            let is_kept = match item.kind {
+                Kind::Message => true,
+                Kind::Compact => is_compact(words),
+                Kind::Woken => false,
+            };
+            if !is_kept {
                 return None;
             }
             words.clone_into(&mut item.text);
@@ -578,7 +623,9 @@ fn put(chats: &mut Vec<Chat>, chat: &str, item: Queued, place: Place) -> Option<
             if found.items.is_empty() {
                 found.is_held = false; // a new message, not one that comes back
             }
-            found.items.len()
+            // What the user sends goes before a turn that begins by itself, and takes its news along.
+            let woken = found.items.iter().position(|item| item.kind == Kind::Woken);
+            woken.unwrap_or(found.items.len())
         }
         Place::First => {
             let is_later = found.items.first().is_some_and(|first| first.priority);
@@ -968,6 +1015,47 @@ mod tests {
         let taken = queues.pop("me", CHAT, true).unwrap();
         assert_eq!((&*taken.session, taken.web_owner), ("mine", false));
         assert_eq!(taken.clone().selected("later", true), taken);
+    }
+
+    #[test]
+    fn news_wait_as_one_entry_behind_what_the_user_sends() {
+        let folder = Folder::new();
+        let queues = folder.queues();
+        let news = |text: &str, at| item(&woken(text), at, "one");
+        let (first, second) = (
+            "Background command b1 ended.",
+            "Background command b2 <ended>.",
+        );
+        queues.tells("me", CHAT, news(first, 1)).unwrap();
+        queues
+            .add("me", CHAT, item("Mine", 2, "one"), Place::Last)
+            .unwrap();
+        queues.tells("me", CHAT, news(second, 3)).unwrap();
+        let view = queues.view("me", CHAT);
+        let kinds: Vec<_> = view["items"].as_array().unwrap().iter().collect();
+        assert_eq!(kinds.len(), 2, "{view}");
+        assert_eq!(
+            (&kinds[0]["text"], &kinds[0]["kind"]),
+            (&json!("Mine"), &Value::Null)
+        );
+        assert_eq!(kinds[1]["kind"], "woken");
+        assert_eq!(kinds[1]["text"], format!("{first}\n{second}"));
+        let id = kinds[1]["id"].as_str().unwrap();
+        assert!(!queues.edit("me", CHAT, id, "Something else"));
+        // A server that starts later reads it, and nothing else passes for one.
+        let later = folder.queues();
+        assert_eq!(later.view("me", CHAT)["items"], view["items"]);
+        assert_eq!(
+            later.take_news("me", CHAT),
+            [format!("{first}\n\n{second}")]
+        );
+        assert_eq!(later.take_news("me", CHAT), [""; 0]);
+        assert_eq!(words(&later, CHAT), ["Mine"]);
+        let mut odd = json!(news(first, 4));
+        odd["kind"] = "woken".into();
+        assert!(Queued::read(&odd).is_some());
+        odd["text"] = "Background command b1 ended.".into();
+        assert!(Queued::read(&odd).is_none());
     }
 
     #[test]

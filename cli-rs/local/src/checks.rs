@@ -393,7 +393,7 @@ impl Local {
                 "",
             )?;
         }
-        let background = args["background"] == true && !self.hosted;
+        let background = args["background"] == true && self.keeps;
         let watch = args["watch"].as_str().map(tasks::pattern).transpose()?;
         if background && let Some(why) = self.tasks().full() {
             return Err(Error::blocked("background_full", &why));

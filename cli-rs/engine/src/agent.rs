@@ -45,7 +45,7 @@ use jarvis_contracts::TEXTS;
 pub use notes::added;
 pub use notes::added_words;
 pub use notes::named;
-pub use notes::{heard_at, overheard, woken_by};
+pub use notes::{heard_at, news_of, overheard, woken, woken_by};
 pub use receipts::display_outcome;
 use receipts::{
     denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,

@@ -19,7 +19,9 @@
     "processor": "This account has used its hour of processor time for commands. It can run commands again in {minutes} min. Tell the user.",
     "spent": "The command moved 1 GiB, the most that one command may. Its connections were closed. Tell the user.",
     "uncounted": "The traffic of this account cannot be counted now, so nothing is sent or fetched.",
-    "ended": "The command was stopped. {why}"
+    "ended": "The command was stopped. {why}",
+    "full": "Not started. Commands go on beside three other chats of this account already. Tell the user, who can stop one there, or run it here without background.",
+    "cut": "Background command {id} was cut: the server or the chat's sandbox ended. It did not finish. Command: {command}"
   },
   "model": {
     "too_long": "This request is too long for the model.",

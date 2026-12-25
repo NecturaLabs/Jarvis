@@ -24,9 +24,19 @@ export interface SteerNote {
 
 /** A message waiting on the server to be sent once its chat's reply finishes. */
 export interface QueueItem {
-  kind?: "compact" | "steer";
+  /** "woken": a command that went on beside the chat has news; the server sends it, not the user. */
+  kind?: "compact" | "steer" | "woken";
   id: string;
   text: string;
+}
+
+/** A command that goes on beside a chat, on the server. */
+export interface BackgroundTask {
+  id: string;
+  command: string;
+  /** The newest line that it printed. */
+  line: string;
+  seconds: number;
 }
 
 /** A chat's queue as the server keeps it: in order, and held after the chat's last reply failed. */
@@ -190,6 +200,8 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  /** Nobody sent it: a command beside the chat began this turn. */
+  woken?: boolean;
   turn?: number;
   thumbs?: string[];
   steers?: SteerNote[];
@@ -216,7 +228,10 @@ export interface ChatDetail {
   title: string;
   effort?: EffortLevel;
   /** Set while a run goes on in this chat: the page follows it from where it left off. */
-  running?: { started_at: number; seq: number; request?: string; message?: string };
+  running?: { started_at: number; seq: number; request?: string; message?: string; woken?: boolean };
+  /** The commands that go on beside it, and those that a restart cut. */
+  tasks?: BackgroundTask[];
+  cut_tasks?: BackgroundTask[];
   /** The context window use the chat's last request measured, for the meter on opening it. */
   context?: { used: number; window: number; estimated?: boolean; turns?: number };
   /** The messages waiting in this chat's queue. */
@@ -226,6 +241,7 @@ export interface ChatDetail {
     deferred_steps?: boolean;
     role: "user" | "assistant";
     content: string;
+    woken?: boolean;
     stopped?: boolean;
     sent?: number;
     timings?: Partial<TurnTimings>;

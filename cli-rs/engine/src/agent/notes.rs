@@ -88,6 +88,17 @@ pub fn report(text: &str) -> String {
 pub fn woken(text: &str) -> String {
     format!("{WOKEN}\n<data origin=\"shell\">{}</data>", inert(text))
 }
+/// The news that such a turn began with, as they were told.
+pub fn news_of(request: &str) -> Option<String> {
+    let news = request.strip_prefix(WOKEN)?.trim_start();
+    let news = news.strip_prefix("<data origin=\"shell\">")?;
+    let news = news.trim_end().strip_suffix("</data>")?;
+    Some(plain(news))
+}
+/// A text again as it was before `inert`.
+fn plain(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">")
+}
 /// What a turn began with, in a few words, if a background command began it and not the user.
 pub fn woken_by(request: &str) -> Option<String> {
     let news = request.strip_prefix(WOKEN)?;
@@ -95,7 +106,8 @@ pub fn woken_by(request: &str) -> Option<String> {
         let at = line.find("Background command b")?;
         Some(line[at..].trim_end_matches("</data>"))
     });
-    Some(titles.collect::<Vec<_>>().join("\n"))
+    let titles = titles.collect::<Vec<_>>().join("\n");
+    Some(plain(&titles))
 }
 /// Stands for work that was summarized. Its text is already inert.
 pub fn handed_on(text: &str, folder: bool) -> String {

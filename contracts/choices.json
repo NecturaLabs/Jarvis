@@ -57,6 +57,8 @@
     "read_file": ["read", "Reading a file"],
     "write_file": ["write", "Writing a file"],
     "run_command": ["command", "Running a workspace command"],
+    "command_output": ["command", "Reading a background command"],
+    "stop_command": ["command", "Stopping a background command"],
     "weather": ["weather", "Checking the weather"],
     "time_now": ["time", "Checking the time"],
     "memory_save": ["memory", "Saving to memory"],

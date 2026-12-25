@@ -1135,3 +1135,79 @@ async fn a_name_that_waits_is_never_asked_for_once_the_access_is_gone() {
         drop(taken);
     }
 }
+
+/// A command beside the chat has news, as its tender tells them.
+fn tells(now: &Serves, news: &str) -> Key {
+    let key = now.life.key("one", CHAT).expect("the chat is known");
+    now.life.engines.rooms.tells(&key, vec![news.to_owned()]);
+    key
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_ends_begins_a_turn_but_not_without_end() {
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("one", "1", CHAT)).await;
+    now.work().await.ends("done").await;
+    now.is_free("one").await;
+    for turn in 0..MOST_ALONE {
+        let news = format!("Background command b{turn} ended.");
+        tells(&now, &news);
+        let worker = now.work().await;
+        assert_eq!(worker.words(), woken(&news));
+        let going_on = now.life.going_on("one", CHAT).await;
+        assert_eq!(going_on["running"]["message"], news);
+        assert_eq!(going_on["running"]["woken"], true);
+        worker.ends("done").await;
+        now.is_free("one").await;
+    }
+    // From here on it waits for the user, whose message takes the news along.
+    let news = "Background command b99 ended.";
+    let old = tells(&now, news);
+    let queue = now.life.queues.view("one", CHAT);
+    assert_eq!(
+        (&queue["held"], &queue["items"][0]["text"]),
+        (&json!(true), &json!(news))
+    );
+    now.asks_for_nothing();
+    now.start(message("one", "2", CHAT)).await;
+    let worker = now.work().await;
+    assert_eq!(worker.words(), "Words of 2");
+    assert_eq!(now.life.queues.view("one", CHAT)["items"], json!([]));
+    // Nothing kept the chat here, so it has a new conversation, and only this one is known of.
+    let key = now.life.key("one", CHAT).unwrap();
+    assert_ne!(key, old);
+    assert_eq!(now.life.engines.rooms.news(&key), [news]);
+    assert_eq!(lock(&now.life.asked).len(), 1);
+    worker.ends("done").await;
+    now.is_free("one").await;
+    // The count began anew.
+    tells(&now, news);
+    now.work().await.ends("done").await;
+    now.is_free("one").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn news_wait_while_another_chat_works_and_for_a_browser_that_signed_out() {
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("one", "1", CHAT)).await;
+    now.work().await.ends("done").await;
+    now.is_free("one").await;
+    now.start(message("one", "2", OTHER)).await;
+    let other = now.work().await;
+    let news = "Background command b1 ended.";
+    tells(&now, news);
+    now.asks_for_nothing();
+    other.ends("done").await;
+    let worker = now.work().await;
+    assert_eq!(worker.words(), woken(news));
+    worker.ends("done").await;
+    now.is_free("one").await;
+    let key = now.life.key("one", CHAT).unwrap();
+    now.life.end_session("one", "browser");
+    now.life.engines.rooms.tells(&key, vec![news.to_owned()]);
+    now.asks_for_nothing();
+    assert_eq!(now.life.queues.view("one", CHAT)["items"], json!([]));
+    assert_eq!(now.life.engines.rooms.news(&key), [news]);
+}

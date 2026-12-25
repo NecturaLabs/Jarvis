@@ -7,7 +7,7 @@
 mod early;
 pub mod engine;
 mod feed;
-mod files;
+pub mod files;
 pub mod inbox;
 mod journal;
 mod life;

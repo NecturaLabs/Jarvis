@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
 };
 
+use jarvis_engine::agent::woken_by;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json, value::RawValue};
 
@@ -265,7 +266,8 @@ impl Run {
                 title: meta.title.clone(),
                 started_at: meta.started_at,
                 request: meta.request.clone(),
-                words: meta.display.clone(),
+                words: woken_by(&meta.display).unwrap_or_else(|| meta.display.clone()),
+                is_woken: woken_by(&meta.display).is_some(),
                 file: file.as_deref().map(events_of),
             }),
             inbox: Inbox::default(),

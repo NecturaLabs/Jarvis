@@ -10,12 +10,13 @@ use std::{
     io,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, atomic::Ordering},
     time::Duration,
 };
 
 use jarvis_accounts::site::is_closed;
 use jarvis_contracts::{Json, LIMITS, TEXTS};
+use jarvis_engine::agent::woken;
 use jarvis_model::spent::Spent;
 use jarvis_program::log::{Event, Level, Outcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
@@ -39,6 +40,7 @@ use super::{
     turn::{Asked, Cost, Hears, Message, Over, Title, Work},
 };
 use crate::{
+    engine::rooms::{Hears as HearsTasks, Key},
     link::{Link, Question},
     store::{
         access::Access,
@@ -52,6 +54,8 @@ use crate::{
 const SAID: Json = TEXTS.at("run");
 const MAINTENANCE: &str = TEXTS.at("service").at("maintenance").words();
 const LONGEST_TITLE: usize = LIMITS.at("chat").at("title_characters").whole();
+/// Turns that a chat begins by itself, one after another, before it waits for its user.
+const MOST_ALONE: u32 = LIMITS.at("command").at("turns_alone").whole() as u32;
 /// How often it is asked whether the account may still use the service.
 const CHECK: Duration = Duration::from_millis(250);
 /// So long an account goes on that cannot be looked up.
@@ -214,6 +218,25 @@ pub struct Life {
     pub engines: Engines,
     /// The requests that are not done with, for the end.
     under_way: watch::Sender<usize>,
+    /// How each chat was asked last: a turn that begins by itself is made the same way.
+    asked: Mutex<HashMap<Key, (String, Queued)>>,
+    /// How many turns in a row began by themselves, by chat.
+    alone: Mutex<HashMap<(String, String), u32>>,
+}
+
+/// Hears what commands beside the chats have to tell.
+struct Ears(Weak<Life>);
+
+impl HearsTasks for Ears {
+    fn news(&self, of: &Key, news: Vec<String>) {
+        if let Some(life) = self.0.upgrade() {
+            life.wakes(of, news);
+        }
+    }
+
+    fn may_go_on(&self, profile: &str) -> bool {
+        self.0.upgrade().is_some_and(|life| life.approved(profile))
+    }
 }
 
 /// The stores that a request's life asks.
@@ -263,7 +286,10 @@ pub fn first_title(words: &str) -> String {
 impl Life {
     pub fn new(link: Arc<Link>, stores: Stores, slots: usize, engines: Engines) -> Arc<Self> {
         let root = stores.chats.profiles.parent().unwrap_or(Path::new("/"));
-        Arc::new(Self {
+        let profiles = stores.chats.profiles.clone();
+        let life = Arc::new(Self {
+            asked: Mutex::default(),
+            alone: Mutex::default(),
             line: Line::new(slots),
             engines,
             queues: Queues::new(root.to_owned()),
@@ -277,7 +303,104 @@ impl Life {
             runs: Mutex::default(),
             titles: Titles::default(),
             under_way: watch::channel(0).0,
-        })
+        });
+        let ears = Box::new(Ears(Arc::downgrade(&life)));
+        life.engines.rooms.begins(&profiles, ears);
+        life
+    }
+
+    /// Goes on by itself, for what a command beside the chat has to tell. After so many turns in a row it
+    /// waits for the user.
+    fn wakes(self: &Arc<Self>, of: &Key, news: Vec<String>) {
+        let Some((chat, item)) = lock(&self.asked).get(of).cloned() else {
+            return self.engines.rooms.waits(of, news);
+        };
+        let profile = &of.0;
+        let Ok(new) = Queued::new(woken(&news.join("\n\n"))) else {
+            return self.engines.rooms.waits(of, news);
+        };
+        let item = Queued {
+            text: new.text,
+            id: new.id,
+            at: new.at,
+            ..item
+        };
+        if self.queues.tells(profile, &chat, item).is_err() {
+            return self.engines.rooms.waits(of, news);
+        }
+        let count = lock(&self.alone)
+            .get(&(profile.clone(), chat.clone()))
+            .copied();
+        if count.unwrap_or(0) >= MOST_ALONE {
+            return self.queues.hold(profile, &chat, true);
+        }
+        let (life, profile) = (Arc::clone(self), profile.clone());
+        tokio::spawn(async move { life.start_next(&profile, Some(&chat)).await });
+    }
+
+    /// Notes how a chat was asked, and what a message of the user takes along.
+    fn hears(&self, send: &Send, session: &str) {
+        let of = (send.profile.clone(), session.to_owned());
+        let chat = (send.profile.clone(), send.chat.clone());
+        if send
+            .queued
+            .as_ref()
+            .is_some_and(|item| item.kind == Kind::Woken)
+        {
+            *lock(&self.alone).entry(chat).or_default() += 1;
+        } else {
+            lock(&self.alone).remove(&chat);
+            let news = self.queues.take_news(&send.profile, &send.chat);
+            if !news.is_empty() {
+                self.engines.rooms.waits(&of, news);
+            }
+        }
+        let item = Queued {
+            effort: send.effort.clone(),
+            timezone: send.timezone.clone(),
+            web_owner: send.web_owner,
+            session: send.session.clone(),
+            ..Queued::default()
+        };
+        // A chat whose first request came to nothing has a new conversation now. Nothing shows the old one,
+        // so its commands end.
+        let mut asked = lock(&self.asked);
+        let old = |key: &Key, (chat, _): &mut (String, Queued)| {
+            key.0 == send.profile && *chat == send.chat && key.1 != session
+        };
+        let gone: Vec<_> = asked.extract_if(old).collect();
+        asked.insert(of, (send.chat.clone(), item));
+        drop(asked);
+        for ((profile, session), _) in gone {
+            self.engines.rooms.end(&profile, Some(&session), false);
+        }
+    }
+
+    /// Which engine has the commands beside a chat.
+    fn key(&self, profile: &str, chat: &str) -> Option<Key> {
+        // The first request of a new chat runs before the chat is kept.
+        let asked = lock(&self.asked);
+        let of = |(key, (of, _)): &(&Key, &(String, Queued))| key.0 == profile && of == chat;
+        if let Some((key, _)) = asked.iter().find(of) {
+            return Some(key.clone());
+        }
+        drop(asked);
+        let known = self.chats.of(profile).begins(chat).ok()??;
+        Some((profile.to_owned(), known.1))
+    }
+
+    /// Ends a command beside a chat. Whether it ran.
+    pub fn stop_task(&self, profile: &str, chat: &str, id: &str) -> bool {
+        let key = self.key(profile, chat);
+        key.is_some_and(|key| self.engines.rooms.stop(&key, id))
+    }
+
+    /// Ends what goes on beside a chat that is deleted.
+    pub fn forget_tasks(&self, profile: &str, chat: &str) {
+        if let Some(key) = self.key(profile, chat) {
+            self.engines.rooms.end(profile, Some(&key.1), false);
+            lock(&self.asked).remove(&key);
+        }
     }
 
     /// The account's request that is worked on, in `chat` when one is named.
@@ -372,7 +495,12 @@ impl Life {
             run = self.expected(profile, chat).await;
             queue = block_in_place(|| self.queues.view(profile, chat));
         }
+        let key = block_in_place(|| self.key(profile, chat));
+        let tasks = key.map(|key| block_in_place(|| self.engines.rooms.of(&key)));
+        let (tasks, cut) = tasks.unwrap_or_default();
         json!({
+            "tasks": tasks,
+            "cut_tasks": cut,
             "running": run.as_ref().map(|run| run.feed.info()),
             "steers": run.map(|run| run.steers()).unwrap_or_default(),
             "queue": queue,
@@ -463,6 +591,7 @@ impl Life {
                 new_session().map_err(NotStarted::Failed)?,
             ),
         };
+        self.hears(&send, &session);
         let queued = send.queued.as_ref().map(|item| json!(item));
         let meta = Meta::new(New {
             chat: send.chat.clone(),
@@ -592,6 +721,13 @@ impl Life {
             hear,
             ..
         } = drive;
+        block_in_place(|| {
+            let is_all = told.cut || !self.approved(&run.profile);
+            let chat = (!is_all).then_some(&*hear.meta.session);
+            if is_all || is_gone {
+                self.engines.rooms.end(&run.profile, chat, told.cut);
+            }
+        });
         drop(lease);
         drop(ticket); // the account's next request may start
         self.go_on(&run, told, is_gone).await;
@@ -849,17 +985,30 @@ impl Life {
     /// Ends all of an account that was revoked, the calls of its computers too.
     pub fn stop_account(&self, account: &str) {
         self.line.stop_account(account);
+        self.engines.rooms.end(account, None, false);
         self.titles.stop(account, None);
     }
 
     /// Ends the requests of an account: something that they use is gone.
     pub fn stop_profile(&self, profile: &str) {
         self.line.stop_profile(profile);
+        self.engines.rooms.end(profile, None, true);
         self.titles.stop(profile, None);
     }
 
     /// Drops what a browser session queued and stops what it runs: it signed out.
     pub fn end_session(&self, profile: &str, session: &str) {
+        // News that wait for a turn of this browser wait for the chat's next request instead.
+        let gone = |key: &Key, (_, item): &mut (String, Queued)| {
+            key.0 == profile && !session.is_empty() && item.session == session
+        };
+        let asked: Vec<_> = lock(&self.asked).extract_if(gone).collect();
+        for (key, (chat, _)) in asked {
+            let news = self.queues.take_news(profile, &chat);
+            if !news.is_empty() {
+                self.engines.rooms.waits(&key, news);
+            }
+        }
         self.queues.drop_session(profile, session);
         self.line.stop_session(profile, session);
         if !session.is_empty() {
@@ -876,6 +1025,7 @@ impl Life {
     /// how many that are, once their work has ended.
     pub async fn drain(&self) -> usize {
         let cut = self.line.drain();
+        block_in_place(|| self.engines.rooms.end_all());
         for asked in &cut {
             let run = lock(&self.runs).get(&asked.profile).cloned();
             if let Some(run) = run.filter(|run| run.request == asked.request) {

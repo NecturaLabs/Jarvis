@@ -98,6 +98,7 @@ impl Api {
         let mut told = Handle::current().block_on(going_on);
         let mut running = told["running"].take();
         let (steers, queue) = (told["steers"].take(), told["queue"].take());
+        let (tasks, cut) = (told["tasks"].take(), told["cut_tasks"].take());
         let has = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
         if kept.is_none() && running.is_null() && !has(&queue["items"]) {
             // Its request may have ended, and been kept, since the first look.
@@ -138,8 +139,32 @@ impl Api {
                 add("steers", steers);
             }
         }
+        if has(&tasks) {
+            add("tasks", tasks);
+        }
+        if has(&cut) {
+            add("cut_tasks", cut);
+        }
         add("queue", queue);
         Ok(Some(chat.into()))
+    }
+
+    /// The commands that go on beside a chat, and whether a request of it runs.
+    pub(super) fn tasks(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
+        let query = Query::read(&asked.call.query, MOST_FIELDS);
+        let key = query.as_ref().and_then(|query| query.only("chat"));
+        let Some(key) = key.filter(|key| is_id(key)) else {
+            let words = TEXTS.at("missing").words();
+            return Ok(Said::error(StatusCode::NOT_FOUND, words));
+        };
+        let going_on = self.life.going_on(&user.profile, key);
+        let told = Handle::current().block_on(going_on);
+        let said = json!({
+            "tasks": told["tasks"],
+            "cut_tasks": told["cut_tasks"],
+            "running": told["running"].is_object(),
+        });
+        Ok(Said::json(StatusCode::OK, &said))
     }
 
     pub(super) fn reply_image(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
@@ -253,6 +278,9 @@ impl Api {
         let profile = &user.profile;
         if self.life.line.holds(profile) {
             return Ok(None);
+        }
+        for key in keys {
+            self.life.forget_tasks(profile, key);
         }
         let mut gone = self.chats.of(profile).delete(keys)?;
         for key in keys {

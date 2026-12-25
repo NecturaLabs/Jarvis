@@ -29,6 +29,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use jarvis_engine::agent::news_of;
 use jarvis_gate::web::check::{Message, did_something};
 use jarvis_program::log::{Event as Log, Level};
 use jarvis_records::actions;
@@ -70,7 +71,8 @@ use super::{
     meter::{Clock, Meters},
     model::Client,
     network::Network,
-    sandbox::{Cut, Engine, Prepared},
+    rooms::{self, Order, Room, Rooms, Showing, Stays},
+    sandbox::{Cut, Prepared},
     tools::{Answers, Object, Said, Starts, Tools},
     transcript::Picture,
 };
@@ -91,6 +93,9 @@ const UNREAD_PICTURES: &str = jarvis_contracts::TEXTS
     .words();
 /// Which checkpoints are this engine's.
 const CHECKPOINT: u64 = 3;
+/// How long a command may go on beside the chat: the owner's, and a tester's.
+const OWNER_S: u64 = 4 * 3600;
+const TESTER_S: u64 = 3600;
 /// A request that waits this long for the model is told how many are before it.
 const TOLD_AFTER: Duration = Duration::from_secs(2);
 /// The longest one call may have the model.
@@ -251,6 +256,8 @@ pub struct Server {
     pub programs: Arc<dyn Programs>,
     /// What the commands of each account take.
     pub meters: Arc<Meters>,
+    /// The commands that go on beside the chats.
+    pub rooms: Arc<Rooms>,
     pub model: Arc<Client>,
     pub described: Described,
     pub limits: Limits,
@@ -644,15 +651,29 @@ impl<'a> Run<'a> {
         let judge = Judge::new(calls.clone(), outside.clone());
         let judge = (!asked.is_owner).then(|| Arc::new(judge));
         let profile = asked.profile.file_name().unwrap_or_default();
-        let meter = server.meters.of(&profile.to_string_lossy(), asked.is_owner);
-        let network = Network::open(
-            prepared.shared.path(),
-            outside.clone(),
-            judge.clone(),
-            server.wire.clone(),
-            meter.clone(),
-            &server.networks,
+        let key = (
+            profile.to_string_lossy().into_owned(),
+            asked.session.clone(),
         );
+        let meter = server.meters.of(&key.0, asked.is_owner);
+        // Commands of an earlier request go on in their engine, so this one goes there, too.
+        let found = server.rooms.takes(&key, &prepared.sees).await;
+        let network = if let Some(stays) = &found {
+            stays.network.serves(outside.clone(), judge.clone());
+            stays.network.clone()
+        } else {
+            let network = Network::open(
+                prepared.shared.path(),
+                outside.clone(),
+                judge.clone(),
+                server.wire.clone(),
+                meter.clone(),
+                &server.networks,
+            );
+            Arc::new(network.map_err(|error| workspace(&error.into()))?)
+        };
+        let is_known = found.is_some();
+        let sees = found.as_ref().map_or(&prepared, |stays| &stays.prepared);
         let allowed = Arc::new(self.allowed(&calls, records));
         let actions = Arc::new(Actions::of(&settings["boundaries"]));
         let work = asked.resume.as_ref().and_then(|it| it.get("work"));
@@ -663,8 +684,10 @@ impl<'a> Run<'a> {
             allowed: allowed.clone(),
             actions: actions.clone(),
             lookups: lookups.clone(),
-            network: network.map_err(|error| workspace(&error.into()))?,
-            no_command: prepared.no_command(),
+            network: network.clone(),
+            no_command: sees.no_command(),
+            rooms: server.rooms.clone(),
+            key: key.clone(),
         };
         let checks = Checks::new(checks, kept.clone());
         let speaker = Speaker {
@@ -678,12 +701,26 @@ impl<'a> Run<'a> {
             modules: server.programs.modules(),
             ..speaker.clone()
         };
-        let (log, said) = ChildLog::new(speaker).map_err(|error| workspace(&error.into()))?;
         let (tools_log, tools_say) =
             ChildLog::new(of_tools).map_err(|error| workspace(&error.into()))?;
-        let engine = prepared.start(said).await;
-        let engine = engine.map_err(|error| workspace(&error.into()))?;
-        let clock = Clock::new(meter, engine.pid);
+        let stays = if let Some(stays) = found {
+            stays
+        } else {
+            let log = ChildLog::new(speaker);
+            let (log, said) = log.map_err(|error| workspace(&error.into()))?;
+            let engine = prepared.start(said).await;
+            let engine = engine.map_err(|error| workspace(&error.into()))?;
+            let (room, orders) = Room::new();
+            Stays {
+                clock: Clock::new(meter, engine.pid),
+                engine,
+                network,
+                prepared,
+                log,
+                room,
+                orders,
+            }
+        };
         let window = start::window(asked.window);
         let started = self.began();
         let client = client::Client::new(server.wire.clone(), &*server.networks);
@@ -724,6 +761,11 @@ impl<'a> Run<'a> {
             checks,
             outside,
             beside,
+            beside_it: Showing {
+                rooms: server.rooms.clone(),
+                key: key.clone(),
+                room: stays.room.clone(),
+            },
             videos: Watched::new(asked.videos.clone(), asked.workspace.clone()),
             calls: start::Budgets::of(&server.limits).whole("max_tool_calls"),
             stop: self.stop.clone(),
@@ -732,7 +774,8 @@ impl<'a> Run<'a> {
         let began = Instant::now();
         let mut talk = Talk {
             inbox: self.inbox,
-            engine,
+            stays,
+            is_known,
             calls: calls.clone(),
             turns,
             model_said,
@@ -743,21 +786,32 @@ impl<'a> Run<'a> {
             began,
             leaves: None,
         };
-        let said = self.talk(&mut talk, &prepared, window).await;
-        talk.reads.checks.shut();
+        let said = self.talk(&mut talk, window).await;
+        // Only an engine that said how the request ended knows what goes on.
+        let goes_on = talk.reads.is_over() && !talk.reads.runs.is_empty();
+        if goes_on {
+            talk.reads.checks.rests();
+        } else {
+            talk.reads.checks.shut();
+        }
         calls.close().await;
         talk.reads.videos.end().await;
         talk.reads.beside.downloads.end().await;
         talk.reads.beside.tools.close().await;
         let Talk {
-            engine, mut reads, ..
+            stays, mut reads, ..
         } = talk;
-        drop(clock);
-        let has_ended = engine.end().await;
+        if goes_on {
+            server.rooms.keeps(key.clone(), stays);
+        } else {
+            // What still ran, as when the engine broke, was cut.
+            server.rooms.end(&key.0, Some(&key.1), true);
+            rooms::ends(stays).await;
+        }
         reads.close().await;
-        log.close().await;
         tools_log.close().await;
-        ended(has_ended, began.elapsed());
+        ended(began.elapsed());
+        server.rooms.tells(&key, std::mem::take(&mut reads.news));
         let reply = reads.over();
         (self.memory, self.summary, self.known) = (reply.memory, reply.summary, reply.known);
         self.links = Some(reply.links);
@@ -768,12 +822,7 @@ impl<'a> Run<'a> {
     }
 
     /// Gives the engine the request and answers it until its reply.
-    async fn talk(
-        &self,
-        talk: &mut Talk<'_>,
-        prepared: &Prepared,
-        window: u64,
-    ) -> Result<Replied, Ends> {
+    async fn talk(&self, talk: &mut Talk<'_>, window: u64) -> Result<Replied, Ends> {
         let (asked, server) = (self.asked, self.server);
         let budgets = start::Budgets::of(&server.limits);
         let (chat, folded) = asked.chat().map_err(|error| workspace(&error))?;
@@ -782,7 +831,9 @@ impl<'a> Run<'a> {
         }
         talk.reads.begin(&chat, folded).await?;
         let hello = json!({"type": "hello", "versions": [PROTOCOL], "log_level": server.log_level});
-        talk.write(&hello).await;
+        if !talk.is_known {
+            talk.write(&hello).await;
+        }
         let tools = &mut talk.reads.beside.tools;
         let mut stop = self.stop.clone();
         let said = tokio::select! {
@@ -798,6 +849,10 @@ impl<'a> Run<'a> {
         let waiting = steers
             .iter()
             .filter(|_| asked.resume.is_some() && resumed.is_none());
+        let key = talk.reads.beside_it.key.clone();
+        let mut news = server.rooms.news(&key);
+        news.extend(news_of(&asked.words));
+        let shut = talk.stays.prepared.shut.clone();
         let line = Start {
             request: &asked.request,
             logged: &asked.logged,
@@ -819,7 +874,14 @@ impl<'a> Run<'a> {
             chat: &chat,
             known: &asked.known,
             compact: None,
-            shut: &prepared.shut,
+            shut: &shut,
+            // Without room no command goes on, also none that only takes too long.
+            background_s: (server.rooms.has_room(&key)).then_some(if asked.is_owner {
+                OWNER_S
+            } else {
+                TESTER_S
+            }),
+            news,
             resume: resumed,
         };
         let line = line.line(&budgets, &said);
@@ -835,13 +897,11 @@ fn texts(list: &Value) -> Vec<String> {
         .collect()
 }
 
-fn ended(has_ended: bool, took: Duration) {
-    let (level, words) = if has_ended {
-        (Level::Info, "The engine's sandbox ended")
-    } else {
-        (Level::Error, "The engine's sandbox did not end")
-    };
-    Log::new(level, "sandbox.ended", words).took(took).write();
+fn ended(took: Duration) {
+    let words = "The engine is done with a request";
+    Log::new(Level::Info, "sandbox.ended", words)
+        .took(took)
+        .write();
 }
 
 /// What is heard beside the lines of the engine.
@@ -878,7 +938,9 @@ async fn hears(
 /// A request while the engine works on it.
 struct Talk<'a> {
     inbox: &'a Inbox,
-    engine: Engine,
+    stays: Stays,
+    /// The engine had a request before.
+    is_known: bool,
     calls: Arc<Calls>,
     turns: Arc<Waits>,
     model_said: mpsc::UnboundedReceiver<calls::Told>,
@@ -895,7 +957,14 @@ impl Talk<'_> {
     /// Sends a line. An engine that does not take it is ended, once it could say what it had begun to.
     async fn write(&mut self, line: &Value) {
         let line = format!("{line}\n");
-        if self.engine.input.write(line.as_bytes()).await.is_err() {
+        if self
+            .stays
+            .engine
+            .input
+            .write(line.as_bytes())
+            .await
+            .is_err()
+        {
             self.leaves
                 .get_or_insert_with(|| Instant::now() + LAST_WORDS);
         }
@@ -924,7 +993,7 @@ impl Talk<'_> {
         loop {
             let limit = self.late();
             let ends = self.leaves.map_or(limit, |leaves| leaves.min(limit));
-            self.engine.output.until(ends);
+            self.stays.engine.output.until(ends);
             tokio::select! {
                 biased;
                 () = is_set(&mut stop) => return Err(Ends::Stopped),
@@ -938,7 +1007,8 @@ impl Talk<'_> {
                     }
                     self.says().await;
                 }
-                line = self.engine.output.next() => {
+                Some(order) = self.stays.orders.recv() => self.orders(order).await,
+                line = self.stays.engine.output.next() => {
                     let line = match line {
                         Ok(Some(line)) => line,
                         Err(Cut::TooLong) => return Err(Ends::Failed(Why::Workspace)),
@@ -1010,6 +1080,18 @@ impl Talk<'_> {
         self.reads.replied(finished, said).await
     }
 
+    /// Ends commands that run beside the chat, for whoever asks on the page.
+    async fn orders(&mut self, order: Order) {
+        let ids = match order {
+            Order::Stop(id) => vec![id],
+            Order::End => self.reads.runs.iter().map(|task| task.id.clone()).collect(),
+            Order::Leave(_) => return, // An account has one request at a time.
+        };
+        for id in ids {
+            self.write(&json!({"type": "stop_task", "id": id})).await;
+        }
+    }
+
     /// Sends what the line just read is answered with.
     async fn says(&mut self) {
         for line in std::mem::take(&mut self.reads.says) {
@@ -1019,10 +1101,14 @@ impl Talk<'_> {
 
     /// Has the engine end its commands, and takes what it says was done.
     async fn last_words(&mut self) {
-        self.reads.checks.shut();
+        if self.reads.runs.is_empty() {
+            self.reads.checks.shut();
+        } else {
+            self.reads.checks.rests();
+        }
         self.reads.beside.stop();
         let stop = json!({"type": "stop", "request": self.reads.request});
-        self.engine.output.until(Instant::now() + LAST_WORDS);
+        self.stays.engine.output.until(Instant::now() + LAST_WORDS);
         self.write(&stop).await;
         let words = async {
             loop {
@@ -1033,7 +1119,7 @@ impl Talk<'_> {
                             return;
                         }
                     }
-                    line = self.engine.output.next() => {
+                    line = self.stays.engine.output.next() => {
                         let Ok(Some(line)) = line else {
                             return;
                         };

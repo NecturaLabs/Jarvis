@@ -1,6 +1,6 @@
 {
   "run": {
-    "run": { "required": { "chat": "id", "title": "Rain", "started_at": 1.5, "request": "id", "message": "Will it rain?" }, "optional": {} },
+    "run": { "required": { "chat": "id", "title": "Rain", "started_at": 1.5, "request": "id", "message": "Will it rain?" }, "optional": { "woken": true } },
     "started": { "required": { "id": "id", "title": "Rain" }, "optional": { "kind": "compact" } },
     "queued": { "required": { "place": 1 }, "optional": {} },
     "waiting": { "required": { "reason": "model" }, "optional": {} },

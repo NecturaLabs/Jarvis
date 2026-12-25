@@ -868,7 +868,8 @@ def test_a_web_call_that_never_ran_is_not_counted_as_one_that_did(tmp_path: Path
         "artifact_create_html",
         _call("list_dir", {"path": "."}),  # the engine has no such tool
         _call("write_file", {"content": "<h1>No path</h1>"}),
-        _say("Done."),
+        _say("Done."),  # which the engine does not take: nothing ran
+        _say("The page is not there: the call had no path."),
         folder=tmp_path,
     )
 
