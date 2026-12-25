@@ -855,6 +855,7 @@ impl Local {
         let until = begun + self.patience;
         let mut open = None;
         let mut checked = Instant::now();
+        let mut stepped = false;
         let why = loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Error::cancelled());
@@ -863,9 +864,11 @@ impl Local {
                 self.check(cancel)?;
                 checked = Instant::now();
             }
-            if Instant::now() >= until {
+            // Each call gets somewhere, so that going on ends, however slow the computer is.
+            if stepped && Instant::now() >= until {
                 break Some(Why::Time);
             }
+            stepped = true;
             if let Some(wanted) = walk.wanted.front_mut() {
                 let seen = match wanted.seen.take() {
                     Some(seen) => seen,
