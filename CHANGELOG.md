@@ -14,6 +14,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   command there, and the status shows the newest line of a command
   ([ADR 0090](docs/adr/0090-commands-run-beside-the-chat.md)). This replaces the sandboxed background run of Python unit
   tests; `background_checks` under `[client]` has no effect any more.
+- The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
+  queries.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
@@ -1600,6 +1602,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   three minutes for one that had already failed.
 - On Windows, commands with PowerShell cmdlets run in PowerShell instead of failing in `cmd.exe`, and Jarvis knows
   which shell its commands run in.
+- When a part of a shell script fails and the script still ends with exit 0, Jarvis is told so. After two searches in a row
+  that found nothing it is reminded to doubt what it assumed, instead of searching wider.
 - Of a long output Jarvis gets the start and the end, how much is missing between them, and a file with all of it.
 - The terminal client and Jarvis Web read only the part of a file that they need. `read_file` begins at a line, says how long
   the file is, and gives an outline of a long one with line numbers. It took a line number for a place among the
@@ -1610,6 +1614,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   ends after 5 seconds with what it found and how to go on. It used to walk everything below the open folder,
   caches first, which took very long from a home folder and never found a folder. Searching for text uses several threads.
   Jarvis also knows which drives the PC has, and a request that you stop keeps in mind what it was looking for.
+- When Jarvis looks for something in the terminal client that is not there, it stops after a few searches, says where it
+  looked and asks, instead of searching on for minutes. A search for text also tells which names hold the words.
 - In the terminal client and in Jarvis Web, a check that needs a shell runs, in every permission mode. A command such as
   `cmd /c "build.exe > log.txt 2>&1"` given as a check was refused, and the request ended there. It now runs as a shell
   command, asks for approval as one and does not count as a passed check.

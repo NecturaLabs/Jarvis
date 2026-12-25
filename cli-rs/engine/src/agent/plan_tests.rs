@@ -431,6 +431,7 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
                     "frontend_design",
                     "project_setup",
                     "testing",
+                    "databases",
                     "game_design",
                     "rendered_ui",
                     "security_guidance",
@@ -840,4 +841,46 @@ fn a_task_list_left_behind_is_shown_to_the_model_again() {
     assert_eq!(turn.stale_list("write_file", false, &conv), None);
     turn.plan_entries = Some(vec![json!({"content":"Set up","status":"completed"})]);
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
+}
+
+#[test]
+fn a_second_search_in_vain_is_told_to_doubt_what_it_assumes() {
+    let mut turn = Turn::default();
+    let query = |sql: &str| json!({"command":format!("sqlite3 shop.db \"{sql}\"")});
+    let none = json!({"ok":true,"exit_code":0,"text":"exit 0"});
+    let some = json!({"ok":true,"exit_code":0,"text":"exit 0\n12|Lamp"});
+    let empty = json!({"ok":true,"entries":[],"text":"No entries."});
+    let ask = "select * from goods where id = 12";
+    let listed = json!({"ok":true,"entries":[{"path":"shop.db"}],"text":"shop.db"});
+    let mut hint =
+        |name: &str, args: &Value, result: &Value| turn.fruitless_hint(name, args, result);
+    assert_eq!(hint("run_command", &query(ask), &none), None);
+    // Looking around in between changes nothing.
+    assert_eq!(hint("list_files", &json!({}), &listed), None);
+    let second = hint("search_files", &json!({"query":"12"}), &empty);
+    assert_eq!(second, Some(notes::NOTHING_FOUND));
+    assert_eq!(hint("run_command", &query(ask), &none), None);
+    for _ in 0..2 {
+        assert_eq!(
+            hint("run_command", &query(ask), &none),
+            Some(notes::STOP_LOOKING)
+        );
+    }
+    // Whatever finds something ends it.
+    assert_eq!(
+        hint("run_command", &query("select name from goods"), &some),
+        None
+    );
+    assert_eq!(hint("run_command", &query(ask), &none), None);
+    // A quiet command that looks for nothing is no search.
+    assert_eq!(
+        hint("run_command", &json!({"command":"mkdir out"}), &none),
+        None
+    );
+    let grep = json!({"command":"grep -r lamp ."});
+    let nothing = json!({"ok":false,"exit_code":1,"text":"exit 1"});
+    assert_eq!(
+        hint("run_command", &grep, &nothing),
+        Some(notes::NOTHING_FOUND)
+    );
 }

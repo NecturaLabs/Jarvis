@@ -3507,3 +3507,81 @@ fn a_turn_that_began_by_itself_is_a_notice_in_an_opened_chat() {
     assert!(shown.contains("Background command b1 ended"), "{shown}");
     assert!(!shown.contains("❯ Background"), "{shown}");
 }
+
+/// Types its lines one by one, each when it is let go.
+struct Typist(Receiver<&'static str>);
+impl std::io::Read for Typist {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let line = self.0.recv().unwrap_or_default();
+        into[..line.len()].copy_from_slice(line.as_bytes());
+        Ok(line.len())
+    }
+}
+
+#[test]
+fn the_line_based_chat_shows_a_turn_that_begins_by_itself() {
+    let (tx, output) = channel();
+    let (input, rx) = channel();
+    let (typing, typed) = channel();
+    let jarvis = std::thread::spawn(move || {
+        let next = |kind: &str| loop {
+            let event: Value = output.recv().unwrap();
+            if event["type"] == kind {
+                return event;
+            }
+        };
+        typing.send("Build it\n").unwrap();
+        next("submit");
+        for msg in [
+            json!({"type":"job","session_id":"fixture","id":"b1","name":"make all","state":"running"}),
+            json!({"type":"answer","text":"It runs."}),
+            json!({"type":"status","busy":false}),
+            json!({"type":"job","session_id":"fixture","id":"b1","name":"make all","state":"completed"}),
+            json!({"type":"notice","text":"Background command b1 ended"}),
+            json!({"type":"status","busy":true}),
+            json!({"type":"approval","id":"a","text":"Install it?","choices":["once","deny"]}),
+        ] {
+            input.send(msg).unwrap();
+        }
+        // The line that the prompt waits for answers the question.
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        typing.send("1\n").unwrap();
+        assert_eq!(next("approval")["choice"], "once");
+        for msg in [
+            json!({"type":"answer","text":"It is built."}),
+            json!({"type":"status","busy":false}),
+        ] {
+            input.send(msg).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        typing.send("Thanks\n").unwrap();
+        assert_eq!(next("submit")["text"], "Thanks");
+        input
+            .send(json!({"type":"answer","text":"Glad to help."}))
+            .unwrap();
+        typing.send("/exit\n").unwrap();
+        next("exit");
+    });
+    let mut out = vec![];
+    let reader = std::io::BufReader::new(Typist(typed));
+    let initial = json!({"session_id":"fixture"});
+    plain::run(initial, tx, rx, reader, &mut out, true).unwrap();
+    jarvis.join().unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let parts = [
+        "Jarvis > It runs.",
+        "Background > make all · completed",
+        "Background command b1 ended",
+        "Install it?",
+        "Jarvis > It is built.",
+        "You > ",
+        "Jarvis > Glad to help.",
+    ];
+    let mut rest = out.as_str();
+    for part in parts {
+        let (_, after) = rest
+            .split_once(part)
+            .unwrap_or_else(|| panic!("{part}: {out}"));
+        rest = after;
+    }
+}

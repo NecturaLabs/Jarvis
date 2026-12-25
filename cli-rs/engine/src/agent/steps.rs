@@ -1327,6 +1327,7 @@ impl<H: Host> Runtime<H> {
             let call_stagnant = state.stagnant(kind, &args, &result);
             rejected_batch &= call_stagnant;
             let web_hint = state.web_retry_hint(kind, &args, &result, call_stagnant);
+            let hint = web_hint.or(state.fruitless_hint(kind, &args, &result));
             guard.observe(name, &args, &result);
             let known = given.lookup(name).is_some();
             let offered = schemas.iter().any(|s| s["function"]["name"] == name);
@@ -1531,7 +1532,7 @@ impl<H: Host> Runtime<H> {
                 content.push('\n');
                 content.extend(note.chars().take(MAX_NOTE));
             }
-            if let Some(hint) = web_hint {
+            if let Some(hint) = hint {
                 content.push('\n');
                 content.push_str(hint);
             }

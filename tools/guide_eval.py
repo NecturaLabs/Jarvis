@@ -85,6 +85,7 @@ HEADINGS = {
     "linting": "Check the project's own instructions",
     "project_setup": "Set the project up the way its ecosystem expects",
     "testing": "Work test first",
+    "databases": "Learn the shape before you ask",
     "game_design": "Make the first version look and play like a finished commercial game",
     "rendered_ui": "For compiled projects",
 }
@@ -119,6 +120,7 @@ def native_text(name: str, target: str = "web") -> str:
         "frontend_design",
         "project_setup",
         "testing",
+        "databases",
         "game_design",
         "rendered_ui",
         "project_repair",

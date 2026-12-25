@@ -82,6 +82,9 @@ pub(super) struct Turn {
     pub(super) looked: bool,
     #[serde(default)]
     pub(super) tried: bool,
+    /// Searches in a row that found nothing.
+    #[serde(default)]
+    pub(super) in_vain: usize,
     /// Actions that ran before any text from outside came in: the name and the arguments. They let
     /// a call run again, so no checkpoint can name one.
     #[serde(skip)]
@@ -475,6 +478,37 @@ impl Turn {
                         | "stale"
                 )
             )
+    }
+    /// A second look in vain asks for thought, not for a wider search.
+    pub(super) fn fruitless_hint(
+        &mut self,
+        name: &str,
+        args: &Value,
+        result: &Value,
+    ) -> Option<&'static str> {
+        static LOOKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)\b(?:select|find|findstr|e?grep|rg|ag|fd|locate|select-string|get-childitem|where-object)\b").unwrap()
+        });
+        let text = result["text"].as_str().unwrap_or_default();
+        let vain = match name {
+            "search_files" if result["ok"] == true => {
+                result["entries"].as_array().is_some_and(Vec::is_empty)
+            }
+            "run_command" if LOOKS.is_match(args["command"].as_str().unwrap_or_default()) => {
+                matches!(result["exit_code"].as_i64(), Some(0 | 1))
+                    && matches!(text.trim(), "exit 0" | "exit 1")
+            }
+            "write_file" => false,
+            // Looking around says nothing of whether the search is a good one.
+            _ => return None,
+        };
+        self.in_vain = if vain { self.in_vain + 1 } else { 0 };
+        match self.in_vain {
+            2 => Some(notes::NOTHING_FOUND),
+            // Said again after each further one, as nothing else ends the search.
+            4.. => Some(notes::STOP_LOOKING),
+            _ => None,
+        }
     }
     pub(super) fn web_retry_hint(
         &mut self,

@@ -281,6 +281,7 @@ each for four hours at most.
 - When a background command ends, Jarvis hears of it at its next step. After an answer a new turn begins by itself, and
   the conversation shows a notice instead of a message of yours. It has no more rights than the request before it.
   After 20 such turns in a row Jarvis waits for you. What you write always goes first.
+- The line-based chat shows such a turn, too, and then asks for your next message again.
 - Everything in the background ends with the chat, with `/clear` or another chat, and when you sign out or remove
   the folder from the trusted ones. `jarvis -p` and editors begin no turn by themselves.
 
@@ -297,7 +298,7 @@ and its instructions. The remaining optional groups still use `use_tools`.
 A guide can inform a read-only plan even if a command or preview it describes
 is unavailable. Reading a guide grants no access to those tools.
 
-Jarvis can combine guides for repairs, design, games, project setup, testing, rendered UI checks, linting,
+Jarvis can combine guides for repairs, design, games, project setup, testing, databases, rendered UI checks, linting,
 documentation and security. A repair to an upload handler calls for both
 `project_repair` and `security_guidance`. Editing a file alone does not imply
 a change to file handling. The client checks each call independently.

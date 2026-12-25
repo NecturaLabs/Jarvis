@@ -1263,6 +1263,7 @@ fn assert_guide_routing(request: &Value) {
         "documentation",
         "security_guidance",
         "frontend_design",
+        "databases",
         "project_repair",
     ] {
         assert!(prompt.contains(name), "missing route for {name}");

@@ -235,13 +235,8 @@ impl Terminal {
         let context = rt.context_estimate();
         let percent = context.percent;
         let ended = (self.live.lock()).map_or(0, |mut live| live.sync(rt, wake_listening, context));
-        if ended > 0 {
-            let some = if ended == 1 {
-                "The command that ran in the background was".to_owned()
-            } else {
-                format!("{ended} commands that ran in the background were")
-            };
-            self.notice(format!("{some} stopped with the earlier chat."));
+        if let Some(said) = stopped_said(ended) {
+            self.notice(said);
         }
         let mut data = json!({"type":"status","model":rt.host.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.host.session.conv.sid,
             "title":rt.host.session.conv.meta["title"],"context_pct":percent,
@@ -575,6 +570,10 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .join()
         .map_err(|_| anyhow::anyhow!("Client worker stopped"))??;
     result?;
+    let ended = live.lock().map_or(0, |live| live.tasks.closed());
+    if let Some(said) = stopped_said(ended) {
+        eprintln!("{said}");
+    }
     if let Some(check) = pending {
         match check.finish() {
             Ok(Some(message)) => eprintln!("{message}"),
@@ -611,6 +610,15 @@ fn choice_setting(cmd: &str) -> (&'static str, &'static str, &'static [&'static 
         "set:number_format" => ("chat", "number_format", &NUMBER),
         _ => ("chat", "while_working", &WORKING),
     }
+}
+
+/// What to say of commands that ended because their chat did.
+fn stopped_said(count: usize) -> Option<String> {
+    Some(match count {
+        0 => return None,
+        1 => "The command that ran in the background was stopped with the chat.".into(),
+        _ => format!("{count} commands that ran in the background were stopped with the chat."),
+    })
 }
 
 /// `/tasks`: what runs in the background, or the end of one of them.
@@ -968,8 +976,14 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         ui.emit(json!({"type":"status","busy":true}));
     }
     let start = Instant::now();
+    let turns = rt.host.session.conv.turns().len();
     let result = if !news.is_empty() {
-        rt.woken(&news, &cancel, ui).map(|reply| (reply, false))
+        let result = rt.woken(&news, &cancel, ui).map(|reply| (reply, false));
+        if result.is_err() && rt.host.session.conv.turns().len() == turns {
+            // Nothing of the turn stays, so what it was about is told with the next message.
+            rt.host.local.tasks().untold(news.clone());
+        }
+        result
     } else if command && text.starts_with('!') {
         rt.direct_command(text, &cancel, ui)
     } else {

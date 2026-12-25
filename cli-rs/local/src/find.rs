@@ -306,6 +306,24 @@ struct Search {
     skipped: BTreeSet<&'static str>,
     /// Network and removable drives on the way.
     closed: BTreeSet<String>,
+    /// Names that hold the words, while no text did.
+    named: Vec<PathBuf>,
+    /// The words of a search for text as a part of a name.
+    like: Option<Regex>,
+}
+
+/// How many names are told that hold the words of a search for text.
+const NAMED: usize = 8;
+
+/// The words of a search that are a pattern for names and hardly text: `*report*`, `*.pdf`.
+fn meant_as_name(args: &Value) -> Option<&str> {
+    let query = args["query"].as_str()?;
+    let inner = query.strip_prefix('*')?.trim_end_matches('*');
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let one = !inner.is_empty() && inner.chars().all(plain);
+    let ends = query.ends_with('*') || inner.starts_with('.');
+    let alone = args["glob"].is_null() && args["regex"] != true;
+    (one && ends && alone && !query.starts_with("**")).then_some(query)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -317,7 +335,10 @@ enum Mode {
 
 impl Search {
     fn new(scope: &Path, args: &Value) -> Result<Self> {
-        let (query, glob) = (args["query"].as_str(), args["glob"].as_str());
+        let (query, glob) = match meant_as_name(args) {
+            Some(name) => (None, Some(name)),
+            None => (args["query"].as_str(), args["glob"].as_str()),
+        };
         if query.is_none() && glob.is_none() {
             return Err(Error::invalid("Give a query, a glob, or both."));
         }
@@ -357,6 +378,11 @@ impl Search {
             unread: 0,
             skipped: BTreeSet::new(),
             closed: BTreeSet::new(),
+            named: vec![],
+            like: match (query, args["regex"] == true || args["glob"].is_string()) {
+                (Some(query), false) => names(&format!("*{}*", query.trim()), true).ok(),
+                _ => None,
+            },
         })
     }
 
@@ -376,6 +402,13 @@ impl Search {
             name.and_then(Path::to_str)
                 .is_some_and(|name| glob.is_match(&name.replace('\\', "/")))
         })
+    }
+
+    /// Keeps a name that holds the words that no text has held yet.
+    fn note_name(&mut self, folder: &Path, name: &str) {
+        if self.named.len() < NAMED && self.like.as_ref().is_some_and(|like| like.is_match(name)) {
+            self.named.push(folder.join(name));
+        }
     }
 
     /// Reads folders with several threads, in the order given. A file that there is no time for is
@@ -580,15 +613,27 @@ impl Search {
     }
 }
 
-/// Reads a pattern for names as the shell does: `*`, `?`, `[a-c]` and `[!a-c]`.
+/// Reads a pattern for names as the shell does: `*`, `?`, `[a-c]`, `[!a-c]` and `{one,other}`.
 pub(crate) fn names(pattern: &str, any_case: bool) -> Result<Regex> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut words = String::from(r"\A");
     let mut at = 0;
+    let mut open = 0;
     while at < chars.len() {
         let ch = chars[at];
         at += 1;
         match ch {
+            '{' if chars[at..].contains(&'}') => {
+                open += 1;
+                words.push_str("(?:");
+            }
+            '}' if open > 0 => {
+                open -= 1;
+                words.push(')');
+            }
+            ',' if open > 0 => words.push('|'),
+            // Nobody remembers how the words of a name were joined.
+            ' ' if any_case => words.push_str("[ _.-]?"),
             '*' => words.push_str(".*"),
             '?' => words.push('.'),
             '[' => {
@@ -609,6 +654,8 @@ pub(crate) fn names(pattern: &str, any_case: bool) -> Result<Regex> {
             _ => words.push_str(&regex::escape(ch.encode_utf8(&mut [0; 4]))),
         }
     }
+    // Two that open before one that closes leave one open.
+    words.push_str(&")".repeat(open));
     words.push_str(r"\z");
     RegexBuilder::new(&words)
         .case_insensitive(any_case)
@@ -937,6 +984,7 @@ impl Local {
             if walk.starts.contains(&below) || self.hides(&below, &name) {
                 continue;
             }
+            search.note_name(&path, &name);
             if search.wants_folders() && search.wants(&below) {
                 walk.wanted.push_back(format!("{name}/").into());
             }
@@ -953,7 +1001,12 @@ impl Local {
             queue.push_back((below, walk.depth + 1));
         }
         let files = folder.files.into_iter();
-        let open = files.filter(|file| !self.hides(&path.join(&file.name), &file.name));
+        let open: Vec<_> = files
+            .filter(|file| !self.hides(&path.join(&file.name), &file.name))
+            .collect();
+        for file in &open {
+            search.note_name(&path, &file.name);
+        }
         walk.wanted.extend(open);
         walk.folder = path;
     }
@@ -1007,6 +1060,21 @@ impl Local {
                 ));
             }
         }
+        if by_name && why.is_none() && !walk.found && walk.looked > 0 {
+            said.push_str(
+                " Nothing there has such a name, also not in hidden folders. The same words will not be found in another way.",
+            );
+        }
+        if let Some(name) = meant_as_name(args) {
+            said.push_str(&format!(
+                " {name} was read as a pattern for names. For text, leave the * out."
+            ));
+        } else if !search.named.is_empty() && !walk.found {
+            let named = names(&mut search.named.iter().map(PathBuf::as_path));
+            said.push_str(&format!(
+                " No text holds the words, but these names do: {named}. For more names use glob without query."
+            ));
+        }
         // `/proc` and the like are nobody's drive.
         let apart = ["/proc", "/sys", "/dev", "/run"];
         let closed: Vec<_> = (search.closed.iter())
@@ -1026,7 +1094,7 @@ impl Local {
         }
         let exact = args["glob"]
             .as_str()
-            .filter(|glob| !glob.contains(['*', '?', '[']));
+            .filter(|glob| !glob.contains(['*', '?', '[', '{']));
         if let Some(name) = exact
             && by_name
             && !walk.found
