@@ -46,6 +46,8 @@ MUTATIONS = {
     "spotify_like",
     "workspace_write",
     "workspace_delete",
+    "workspace_copy",
+    "workspace_rename",
     "artifact_create",
     "artifact_update",
     "artifact_delete",

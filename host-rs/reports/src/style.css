@@ -352,6 +352,39 @@ footer a { display: inline-flex; align-items: center; min-height: 44px }
 [dir="rtl"] :is(ol, ul) { padding-left: 0; padding-right: 1.5rem }
 [dir="rtl"] :is(.stages, .tasks, .legend), nav[dir="rtl"] ol { padding-right: 0 }
 [dir="rtl"] :is(th, td) { text-align: right }
+/* A wide diagram keeps its size and is scrolled, so that its words can be read. */
+.diagram { border: 1px solid var(--edge); border-radius: .75rem; background: var(--subtle); padding: 1rem }
+.diagram .plot { overflow-x: auto }
+.diagram svg { display: block; margin: 0 auto; max-width: max(100%, 36rem); height: auto }
+.diagram.wide svg { max-width: none }
+.diagram text { fill: var(--ink); font: 500 12.5px var(--sans); text-anchor: middle }
+.diagram .small { font-size: 11.5px; font-weight: 400 }
+.diagram .title { fill: var(--muted); font-size: 11.5px; font-weight: 600; text-anchor: start }
+.diagram .start { text-anchor: start }
+.diagram .node { fill: var(--elevated); stroke: var(--edge); stroke-width: 1.4 }
+.diagram .choice { stroke: var(--amber) }
+.diagram .step { stroke: var(--secondary) }
+.diagram .round, .diagram .store { stroke: var(--accent) }
+.diagram .group { fill: var(--surface); stroke: var(--edge); stroke-dasharray: 4 3 }
+.diagram .tag { fill: var(--surface); stroke: var(--strong-rule) }
+.diagram .note { fill: var(--wash); stroke: var(--current-edge) }
+.diagram :is(.link, .said, .life, .part) { fill: none; stroke: var(--muted); stroke-width: 1.5 }
+.diagram .said { stroke: var(--ink) }
+.diagram .life { stroke: var(--edge); stroke-width: 1.2; stroke-dasharray: 4 4 }
+.diagram .part { stroke: var(--strong-rule); stroke-dasharray: 3 3 }
+.diagram .dashed { stroke-dasharray: 5 4 }
+.diagram .thick { stroke-width: 2.6 }
+.diagram .tip { fill: var(--muted) }
+.diagram .point { fill: var(--ink) }
+.diagram details { margin-top: .75rem }
+.diagram summary { cursor: pointer; color: var(--accent); font-weight: 600; min-height: 1.75rem; width: fit-content }
+.diagram pre { overflow-x: auto; margin: .5rem 0 0; font: .8125rem/1.6 var(--mono) }
+@media (forced-colors: active) { .diagram svg { forced-color-adjust: none } }
+@media print {
+  .diagram { break-inside: avoid }
+  .diagram svg, .diagram.wide svg { max-width: 100% }
+  .diagram details { display: none }
+}
 /* Charts: the bars and lines carry the colour, the words never do. */
 .chart {
   --c0: light-dark(#257de0, #338ced); --c1: light-dark(#f47230, #e76624);

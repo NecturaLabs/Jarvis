@@ -31,9 +31,40 @@ pub(crate) struct Revision {
     content: [u8; 32],
     escaped: [u8; 32],
     reviewed: AtomicBool,
+    /// Of an outline: the sections that the report has.
+    sections: Vec<String>,
 }
 
-fn valid_path(path: &str) -> bool {
+/// Between a path and the section that was read of it. No path or name holds it.
+const OF: char = '\0';
+const READ_SECTION: &str =
+    "Read each section that you change first, with workspace_read and its name in section.";
+
+/// A report without what its sections hold, for one that is too long to be shown whole.
+fn outline(report: &Value) -> Value {
+    let mut short = report.clone();
+    for section in short["sections"].as_array_mut().into_iter().flatten() {
+        let long = section["content"]
+            .as_str()
+            .map_or(0, |text| text.chars().count());
+        section["content"] = json!(format!("({long} characters)"));
+    }
+    short
+}
+
+/// The name of a section as the server compares it.
+fn one_line(name: &str) -> String {
+    let kept = |c: &char| c.is_whitespace() || !c.is_control();
+    let name: String = name.chars().filter(kept).collect();
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn sections(report: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    let sections = report["sections"].as_array().into_iter().flatten();
+    sections.filter_map(|section| Some((section["name"].as_str()?, section)))
+}
+
+pub(crate) fn valid_path(path: &str) -> bool {
     path.chars().count() <= MAX_PATH
         && path.split('/').count() <= MAX_DEPTH
         && !path.contains('\\')
@@ -44,7 +75,7 @@ fn valid_path(path: &str) -> bool {
 }
 
 /// A path as the server writes it: accents joined to their letters (NFC).
-fn composed(path: &str) -> String {
+pub(crate) fn composed(path: &str) -> String {
     path.nfc().collect()
 }
 
@@ -111,7 +142,8 @@ fn fields(name: &str, args: &Value) -> Result<Value> {
 }
 
 impl Gateway {
-    fn fetch_file(&self, endpoint: &str, path: &str, cancel: &AtomicBool) -> Result<Value> {
+    /// The address of a route for this path.
+    pub(crate) fn route_of(&self, endpoint: &str, path: &str) -> Result<String> {
         let mut route = format!("/gateway/v1/workspace/{endpoint}");
         if !path.is_empty() {
             let mut base = Url::parse(self.server()).map_err(|_| invalid_args())?;
@@ -119,13 +151,45 @@ impl Gateway {
             route.push('?');
             route.push_str(base.query().ok_or_else(invalid_args)?);
         }
+        Ok(route)
+    }
+
+    pub(crate) fn fetch_file(
+        &self,
+        endpoint: &str,
+        path: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
+        let route = self.route_of(endpoint, path)?;
         self.session.json("GET", &route, &Value::Null, cancel)
     }
 
-    fn read(&mut self, path: &str, cancel: &AtomicBool) -> Result<Value> {
-        self.observed.remove(&composed(path));
+    fn forget(&mut self, path: &str) {
+        self.observed
+            .retain(|key, _| key.split(OF).next() != Some(path));
+    }
+
+    /// Notes what is shown of a file, so that it can be changed once the model has seen it.
+    fn observe(&mut self, key: String, revision: &str, can_delete: bool, shown: &str) {
+        let escaped = shown.replace('<', "&lt;").replace('>', "&gt;");
+        self.observed.insert(
+            key,
+            Revision {
+                hash: revision.into(),
+                conditional_delete: can_delete,
+                content: Sha256::digest(shown.as_bytes()).into(),
+                escaped: Sha256::digest(escaped).into(),
+                reviewed: AtomicBool::new(!self.in_chat.load(Ordering::Relaxed)),
+                sections: vec![],
+            },
+        );
+    }
+
+    fn read(&mut self, path: &str, section: Option<&str>, cancel: &AtomicBool) -> Result<Value> {
+        let name = composed(path);
         let data = self.fetch_file("file", path, cancel)?;
         if data["binary"] == true {
+            self.forget(&name);
             return Err(Failure::new(
                 "binary",
                 format!(
@@ -135,47 +199,94 @@ impl Gateway {
             )
             .sent());
         }
-        // The page of a report is shown as what it was made from: that is what can be changed.
-        let report = data["report"]
-            .is_object()
-            .then(|| data["report"].to_string());
-        let page = data["content"].as_str().ok_or_else(Failure::invalid)?;
-        let content = report.as_deref().unwrap_or(page);
-        let shown = prefix(content, self.text_budget.saturating_sub(200));
         let revision = data["revision"].as_str().filter(|s| {
             data["path"] == path
                 && s.len() == 64
                 && s.bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         });
+        // Sections of one version count together.
+        let same = |key: &String, seen: &mut Revision| {
+            key.split(OF).next() != Some(&*name)
+                || section.is_some() && key.contains(OF) && Some(&*seen.hash) == revision
+        };
+        self.observed.retain(same);
+        // The page of a report is shown as what it was made from: that is what can be changed.
+        let report = data["report"].is_object().then_some(&data["report"]);
+        let room = self.text_budget.saturating_sub(200);
+        let page = data["content"].as_str().ok_or_else(Failure::invalid)?;
+        let whole = report.map(Value::to_string);
+        let content = whole.as_deref().unwrap_or(page);
         // The host reports the original file size even after decoding a BOM or UTF-16.
         // Check the preview's completeness here and UTF-8 byte counts on write receipts.
-        let partial = shown != content
-            || report.is_none()
-                && (data["truncated"] != false
-                    || data.get("binary").is_some_and(|v| v != false)
-                    || data.get("complete").is_some_and(|v| v != true));
-        if !partial && let Some(hash) = revision {
-            self.observed.insert(
-                composed(path),
-                Revision {
-                    hash: hash.into(),
-                    conditional_delete: data["conditional_delete"] == true,
-                    content: Sha256::digest(content.as_bytes()).into(),
-                    escaped: Sha256::digest(content.replace('<', "&lt;").replace('>', "&gt;"))
-                        .into(),
-                    reviewed: AtomicBool::new(!self.in_chat.load(Ordering::Relaxed)),
-                },
-            );
-        }
-        let mut result = answer(true, shown, "file");
-        let suffix = if partial {
-            "Truncated or incomplete. No update."
-        } else {
-            "Complete."
+        let is_cut = report.is_none()
+            && (data["truncated"] != false
+                || data.get("binary").is_some_and(|v| v != false)
+                || data.get("complete").is_some_and(|v| v != true));
+        let is_whole = !is_cut && prefix(content, room) == content;
+        let can_delete = data["conditional_delete"] == true;
+        let (shown, partial, says) = match (section, report) {
+            (Some(_), None) => {
+                return Err(Failure::new(
+                    "invalid",
+                    "Only a report or plan has sections. Leave section out.",
+                ));
+            }
+            (Some(wanted), Some(report)) => {
+                let Some((_, found)) = sections(report).find(|(name, _)| *name == wanted) else {
+                    let names: Vec<_> = sections(report).map(|(name, _)| name).collect();
+                    let names = names.join(", ");
+                    return Err(Failure::new(
+                        "invalid",
+                        format!("The report has no such section. It has: {names}."),
+                    ));
+                };
+                let text = found.to_string();
+                let shown = prefix(&text, room);
+                let is_all = shown == text;
+                if is_all && let Some(revision) = revision {
+                    self.observe(format!("{name}{OF}{wanted}"), revision, false, shown);
+                }
+                let says = if is_all {
+                    "Section complete."
+                } else {
+                    "Section truncated. No update."
+                };
+                (shown.to_owned(), !is_all, says)
+            }
+            (None, Some(report)) if !is_whole => {
+                let text = outline(report).to_string();
+                let shown = prefix(&text, room);
+                let is_all = shown == text;
+                if is_all && let Some(revision) = revision {
+                    let key = format!("{name}{OF}");
+                    self.observe(key.clone(), revision, false, shown);
+                    if let Some(seen) = self.observed.get_mut(&key) {
+                        seen.sections = sections(report).map(|(name, _)| name.to_owned()).collect();
+                    }
+                }
+                (
+                    shown.to_owned(),
+                    true,
+                    "Too long to show whole, so this is its outline. Read a section with its name in section, then change that one.",
+                )
+            }
+            _ => {
+                let shown = prefix(content, room);
+                if is_whole && let Some(revision) = revision {
+                    self.observe(name, revision, can_delete, shown);
+                }
+                let says = if is_whole {
+                    "Complete."
+                } else {
+                    "Truncated or incomplete. No update."
+                };
+                (shown.to_owned(), !is_whole, says)
+            }
         };
+        let mut result = answer(true, shown, "file");
         result["note"] = json!(format!(
-            "Remote revision {}. {suffix}",
+            "Remote revision {}. {says}",
             revision.unwrap_or("unavailable")
         ));
         result["truncated"] = json!(partial);
@@ -218,7 +329,13 @@ impl Gateway {
                 }
                 let size = entry["size"].as_u64().ok_or_else(Failure::invalid)?;
                 let line = if artifacts {
-                    format!("- {file} ({}, {size} bytes)", kind(file))
+                    let kind = match (entry["artifact"].as_str(), kind(file)) {
+                        (Some(built @ ("report" | "plan")), _) => built,
+                        // A server from before does not say, so there it may be either.
+                        (_, "html") if data["artifact_kinds"] == true => "web page, not a report",
+                        (_, other) => other,
+                    };
+                    format!("- {file} ({kind}, {size} bytes)")
                 } else {
                     format!("{item:4} {file} ({size} B)")
                 };
@@ -308,7 +425,9 @@ impl Gateway {
                 .filter(|data| data["ok"] == true && data["truncated"] != true)
                 .and_then(|data| data["text"].as_str().map(Sha256::digest));
             for (key, revision) in &self.observed {
-                if path.as_ref().is_none_or(|name| name == key)
+                if path
+                    .as_ref()
+                    .is_none_or(|name| key.split(OF).next() == Some(name))
                     && (raw_hash.as_slice() == revision.content
                         || escaped_hash
                             .as_ref()
@@ -323,28 +442,54 @@ impl Gateway {
         }
     }
 
-    fn consume(&mut self, path: &str, deleting: bool) -> Result<String> {
-        let Some(revision) = self.observed.get(path) else {
+    /// The revision that a change is made to. `changes` are what it changes in a report, of which
+    /// it is enough to have read the sections that it names.
+    fn consume(&mut self, path: &str, deleting: bool, changes: Option<&Value>) -> Result<String> {
+        let mut seen = Vec::new();
+        if let Some(whole) = self.observed.get(path) {
+            seen.push(whole);
+        } else if let Some(changes) = changes {
+            let outline = self.observed.get(&format!("{path}{OF}"));
+            let mut names: Vec<_> = sections(changes).map(|(name, _)| one_line(name)).collect();
+            if ["title", "status", "facts", "sources"]
+                .iter()
+                .any(|field| changes.get(field).is_some())
+            {
+                names.push(String::new());
+            }
+            for name in names {
+                let part = self.observed.get(&format!("{path}{OF}{name}"));
+                let is_new =
+                    |outline: &&Revision| !name.is_empty() && !outline.sections.contains(&name);
+                let part = part.or_else(|| outline.filter(is_new));
+                seen.push(part.ok_or_else(|| Failure::new("stale", READ_SECTION))?);
+            }
+        }
+        let Some(first) = seen.first() else {
             return Err(Failure::new(
                 "stale",
                 "Read the complete remote file with workspace_read first.",
             ));
         };
         // In an agent loop a read and a mutation in the same model response are not a review.
-        if !revision.reviewed.load(Ordering::Relaxed) {
+        if seen.iter().any(|one| !one.reviewed.load(Ordering::Relaxed)) {
             return Err(Failure::new(
                 "review_read",
                 "Inspect the remote read in a separate step first.",
             ));
         }
-        let revision = self.observed.remove(path).expect("observed revision");
-        if deleting && !revision.conditional_delete {
+        if seen.iter().any(|one| one.hash != first.hash) {
+            return Err(Failure::new("stale", READ_SECTION));
+        }
+        let (hash, can_delete) = (first.hash.clone(), first.conditional_delete);
+        self.forget(path);
+        if deleting && !can_delete {
             return Err(Failure::new(
                 "blocked",
                 "The server does not advertise conditional deletion. No file deleted.",
             ));
         }
-        Ok(revision.hash)
+        Ok(hash)
     }
 
     fn mutate(
@@ -391,10 +536,10 @@ impl Gateway {
         let (endpoint, mut body) = if deleting {
             (
                 "delete-if-current",
-                json!({"path":path,"revision":self.consume(path,true)?}),
+                json!({"path":path,"revision":self.consume(path, true, None)?}),
             )
         } else if overwrite || name == "artifact_update" {
-            let revision = self.consume(path, false)?;
+            let revision = self.consume(path, false, report.as_ref())?;
             if args.get("revision").is_some_and(|v| v != &revision) {
                 return Err(Failure::new(
                     "stale",
@@ -406,7 +551,7 @@ impl Gateway {
                 json!({"path":path,"revision":revision,"content":content}),
             )
         } else {
-            self.observed.remove(path);
+            self.forget(path);
             (
                 "create",
                 json!({"path":path,"content":content,"overwrite":false}),
@@ -494,9 +639,16 @@ impl Gateway {
         if !valid_path(path) || (name.starts_with("artifact_") && !is_artifact(path)) {
             return Err(invalid_args());
         }
+        if name == "workspace_rename" {
+            return self.rename(path, required(args, "name")?, cancel);
+        }
         if name == "workspace_read" {
             // As given: a file whose stored name is decomposed opens under that name only.
-            self.read(path, cancel)
+            let section = match args.get("section") {
+                None => None,
+                Some(name) => Some(name.as_str().ok_or_else(invalid_args)?),
+            };
+            self.read(path, section, cancel)
         } else {
             self.mutate(name, &composed(path), args, cancel)
         }

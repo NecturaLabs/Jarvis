@@ -115,6 +115,10 @@ With local workspace permission, submitted media is copied to the session's
 private scratch folder for tools. Files and artifacts use the existing workspace
 permissions. The CLI has no controls for changing a Web profile.
 
+Jarvis can also copy one file of any kind, up to 50 MB, from this computer to your files in Jarvis Web or back, and
+give a file there another name. A copy never replaces a file. Keys and logins, such as `.env` or `id_rsa`, are never sent.
+What comes from Jarvis Web is saved without the right to run, and Windows treats it like a download.
+
 ## Check the workspace
 
 On macOS the temporary directory often starts with the `/var` symlink.

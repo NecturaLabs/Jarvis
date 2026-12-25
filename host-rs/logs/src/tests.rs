@@ -372,7 +372,7 @@ fn a_full_model_log_moves_once_and_never_through_a_link() -> Done {
     let held = fs::File::open(&log)?;
     held.lock()?;
     assert_eq!(model_log::moved(&log, &logs, 4)?, 0);
-    drop(held);
+    held.unlock()?;
     assert_eq!(model_log::moved(&log, &logs, 8)?, 0);
     assert!(!logs.exists());
 

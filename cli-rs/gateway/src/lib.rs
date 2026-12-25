@@ -8,6 +8,7 @@ mod auth;
 pub mod callers;
 mod chat;
 mod chat_socket;
+mod files;
 mod http;
 mod outlook;
 mod research;

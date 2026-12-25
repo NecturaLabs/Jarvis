@@ -1063,16 +1063,18 @@ def test_voices_lost_while_they_load_are_not_called_ready(
     monkeypatch.setattr(client_module, "BACKOFF_S", (0.01, 0.05))
     loads: list[str] = []
     ready: list[int] = []
+    closed = threading.Event()
     with _client(path) as client, serving(path) as first:
 
         def load(_bank: object, _cfg: Config, setting: str, *_: object) -> None:
             loads.append(setting)
             if len(loads) == 1:
                 first.close()
+                closed.set()
 
         monkeypatch.setattr("jarvis_host.speechproc.bank.VoiceBank.get", load)
         client.keep(["a voice"], lambda: ready.append(len(loads)))
-        assert wait_until(lambda: not path.exists())
+        assert closed.wait(10)  # Its lock goes after its socket, and the next one needs both.
         with serving(path):
             assert wait_until(lambda: ready)
     assert ready == [2]

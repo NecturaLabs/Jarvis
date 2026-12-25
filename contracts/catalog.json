@@ -1595,6 +1595,12 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 200
+              },
+              "section": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "description": "Of a long report or plan: the name of one section"
               }
             },
             "required": [
@@ -1679,8 +1685,84 @@
       "schema": {
         "type": "function",
         "function": {
+          "name": "workspace_copy",
+          "description": "Copy one file of any kind, up to 50 MB, between this computer and the user's files in Jarvis Web. A copy never replaces a file.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "to_web",
+                  "to_computer"
+                ]
+              },
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "The file to copy"
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "The new file. Without it the name stays, in the folder that is open here or at the top there"
+              }
+            },
+            "required": [
+              "direction",
+              "from"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "workspace",
+      "effect": true,
+      "targets": null,
+      "verbatim": []
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "workspace_rename",
+          "description": "Give a remote file another name in its folder.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Only the new name"
+              }
+            },
+            "required": [
+              "path",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "workspace",
+      "effect": true,
+      "targets": null,
+      "verbatim": []
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
           "name": "artifact_create",
-          "description": "Create a remote document on explicit request: a report or plan, whose page Jarvis designs from your sections, or Markdown or code in content. Any other web page is a Site (site_change).",
+          "description": "Create a remote document on explicit request: a report or plan, whose page Jarvis designs from your sections, or Markdown or code in content. Findings or a comparison to keep or pass on is a report. Any other web page is a Site (site_change).",
           "parameters": {
             "type": "object",
             "properties": {
@@ -1741,7 +1823,7 @@
               },
               "sections": {
                 "type": "array",
-                "description": "Of a report or plan, in Markdown without HTML. A quote that opens the first section is the main point. ```figures with label: value lines shows large numbers. ```chart draws chart JSON as in chat, and Mermaid stays text. [1] links to source 1. In a plan, a heading above - [x] tasks is a phase.",
+                "description": "Of a report or plan, in Markdown without HTML. A quote that opens the first section is the main point. ```figures with label: value lines shows large numbers. ```chart draws chart JSON as in chat, ```mermaid a flowchart or sequence diagram. [1] links to source 1. In a plan, a heading above - [x] tasks is a phase.",
                 "maxItems": 24,
                 "items": {
                   "type": "object",
@@ -1825,7 +1907,7 @@
         "type": "function",
         "function": {
           "name": "artifact_update",
-          "description": "Update a remote document after a complete workspace_read. Of a report or plan give only what changes, and of any other its whole content.",
+          "description": "Update a remote document after reading it with workspace_read, of a long report the sections that change. Of a report or plan give only what changes, and of any other its whole content.",
           "parameters": {
             "type": "object",
             "properties": {

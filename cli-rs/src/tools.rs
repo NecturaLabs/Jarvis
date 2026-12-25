@@ -3,7 +3,7 @@ use crate::{Profile, Reply};
 pub use jarvis_engine::tools::{CATALOG, document, documents_allowed, local, lookup, media};
 use serde_json::json;
 
-const ORDER: &str = "use_tools todo_write remember list_files read_guide preview_open preview_inspect preview_interact preview_close read_file search_files write_file run_command command_output stop_command calculate time_now weather disk_health web_search web_read reddit_search reddit_read spotify_play spotify_pause spotify_resume spotify_seek spotify_next spotify_previous spotify_set_volume spotify_change_volume spotify_shuffle spotify_repeat spotify_queue spotify_like spotify_playlists spotify_now_playing workspace_list workspace_read workspace_write workspace_delete artifact_create artifact_update artifact_list artifact_delete site_list site_change redact_xlsx redact_docx edit_document create_document redact_pdf";
+const ORDER: &str = "use_tools todo_write remember list_files read_guide preview_open preview_inspect preview_interact preview_close read_file search_files write_file run_command command_output stop_command calculate time_now weather disk_health web_search web_read reddit_search reddit_read spotify_play spotify_pause spotify_resume spotify_seek spotify_next spotify_previous spotify_set_volume spotify_change_volume spotify_shuffle spotify_repeat spotify_queue spotify_like spotify_playlists spotify_now_playing workspace_list workspace_read workspace_write workspace_delete workspace_copy workspace_rename artifact_create artifact_update artifact_list artifact_delete site_list site_change redact_xlsx redact_docx edit_document create_document redact_pdf";
 
 /// Whether this computer has what a preview or document tool needs.
 pub fn available(media: &jarvis_media::Media, name: &str) -> bool {

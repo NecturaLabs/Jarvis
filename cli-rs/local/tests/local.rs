@@ -3283,3 +3283,70 @@ fn both_streams_are_kept_in_the_order_in_which_they_were_printed() {
     let text = done["text"].as_str().unwrap().replace(' ', "");
     assert_eq!(text, "exit0\none\ntwo\nthree\nfour", "{done}");
 }
+
+#[test]
+fn a_copy_never_replaces_a_file_and_never_takes_a_key_along() {
+    let f = Fixture::new();
+    let go = AtomicBool::new(false);
+    let mut never = |prompt: Value| -> String { panic!("unexpected {prompt}") };
+    let picture = [0x89, b'P', 0, 0xff];
+    fs::write(f.root.join("garden.png"), picture).unwrap();
+    fs::write(f.root.join("id_rsa"), "key").unwrap();
+    fs::create_dir_all(f.root.join(".ssh")).unwrap();
+    fs::write(f.root.join(".ssh/config"), "host").unwrap();
+    fs::create_dir(f.root.join("plans")).unwrap();
+    let large = fs::File::create(f.root.join("large.bin")).unwrap();
+    large
+        .set_len(jarvis_local::copies::LARGEST as u64 + 1)
+        .unwrap();
+    let mut l = f.local("yolo", false);
+    let taken = l.copy_out("garden.png", &go, &mut never);
+    assert_eq!(taken.unwrap(), picture);
+    for (path, why) in [
+        ("id_rsa", "stay on this computer"),
+        (".ssh/config", "stay on this computer"),
+        ("plans", "folder"),
+        ("large.bin", "at most"),
+        ("missing.png", "not found"),
+    ] {
+        let refused = l.copy_out(path, &go, &mut never).unwrap_err();
+        let text = refused["text"].as_str().unwrap();
+        assert!(text.contains(why), "{path}: {text}");
+    }
+    // A new folder is made with it. The bytes stay as they are, and nothing can be run.
+    l.copy_fits("new/garden.png", &go, &mut never).unwrap();
+    let saved = l.copy_in("new/garden.png", picture.to_vec(), &go);
+    assert_eq!(saved["changed"], json!(["new/garden.png"]), "{saved}");
+    let place = f.root.join("new/garden.png");
+    assert_eq!(fs::read(&place).unwrap(), picture);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&place).unwrap().permissions().mode();
+        assert_eq!(mode & 0o177, 0);
+    }
+    #[cfg(windows)]
+    {
+        let mark = format!("{}:Zone.Identifier", place.display());
+        assert!(fs::read_to_string(mark).unwrap().contains("ZoneId=3"));
+    }
+    let refused = l.copy_fits("new/garden.png", &go, &mut never).unwrap_err();
+    assert!(refused["text"].as_str().unwrap().contains("never replaces"));
+    let refused = l.copy_in("new/garden.png", vec![1], &go);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(fs::read(&place).unwrap(), picture);
+    // One larger than what can be edited here is kept whole as well.
+    let whole = vec![7; 5 * 1024 * 1024];
+    let saved = l.copy_in("whole.bin", whole.clone(), &go);
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(fs::read(f.root.join("whole.bin")).unwrap(), whole);
+    // Looking only is no copying.
+    let mut l = f.local("plan", false);
+    for refused in [
+        l.copy_out("garden.png", &go, &mut never).unwrap_err(),
+        l.copy_fits("b.png", &go, &mut never).unwrap_err(),
+        l.copy_in("b.png", vec![1], &go),
+    ] {
+        assert_eq!(refused["reason"], "read_only");
+    }
+}

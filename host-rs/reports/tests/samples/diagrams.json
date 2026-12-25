@@ -1,0 +1,42 @@
+{
+  "kind": "report",
+  "title": "Diagrams",
+  "sections": [
+    {
+      "name": "Flow",
+      "icon": "summary",
+      "content": "```mermaid\nflowchart TD\n    A[Order arrives] --> B{In stock?}\n    B -- yes --> C[Pack the lamp]\n    B -- no --> D[(Order from the maker)]\n    D -->|after a week| B\n    C --> E([Send it])\n    E -.-> F((Done))\n    C --> C\n    A ==> E\n```"
+    },
+    {
+      "name": "Across",
+      "icon": "summary",
+      "content": "```mermaid\ngraph LR; user([Person]) -->|asks| api[Web server]; api --> q{{Queue}}; q --> w1[Worker one] & w2[Worker two]; w1 & w2 --> db[(Store)]; db -. answers .-> api; w1 --> w1\n```"
+    },
+    {
+      "name": "Groups",
+      "icon": "summary",
+      "content": "```mermaid\nflowchart TB\n  U[Visitor] --> P\n  subgraph Page\n    P[Shop page] --> K[Basket]\n  end\n  subgraph Server\n    S[Orders] --> M[Mail]\n    S --> DB[(Table of orders<br/>and people)]\n  end\n  K --> S\n  M --> X[Post office]\n  style U fill:#fff\n```"
+    },
+    {
+      "name": "Back up",
+      "icon": "summary",
+      "content": "```mermaid\nflowchart BT\n a[Leaf one] --> b[Branch]\n c[Leaf two] --> b\n b --> d[Trunk]\n d --> a\n```"
+    },
+    {
+      "name": "Sequence",
+      "icon": "summary",
+      "content": "```mermaid\nsequenceDiagram\n    autonumber\n    actor U as Reader\n    participant W as Web page\n    participant S as Server\n    U->>W: Opens the tide table\n    W->>+S: GET /tides?place=harbour\n    alt is known\n      S-->>-W: 200 with the table\n    else is unknown\n      S--xW: 404\n    end\n    Note over U,W: The page shows what it has\n    W->>W: Draws the curve\n    Note right of S: Kept for an hour\n```"
+    },
+    {
+      "name": "Other",
+      "icon": "summary",
+      "content": "```mermaid\nclassDiagram\n  Lamp <|-- Desk\n```"
+    },
+    {
+      "name": "Broken",
+      "icon": "summary",
+      "content": "```mermaid\nflowchart TD\n  A --> B\n  this is not one\n```"
+    }
+  ],
+  "sources": []
+}

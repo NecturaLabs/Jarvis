@@ -144,13 +144,9 @@ def test_a_helper_that_closed_its_input_is_an_audio_error() -> None:
     script = "import os, signal; os.close(0); print('ready', flush=True); signal.pause()"
     wake = AzureWake(_fake(script))  # waits for "ready", which comes after the input closed
     try:
-
-        def feed() -> None:
-            for _ in range(5):
-                wake.heard(QUIET)
-
+        # A process that another thread starts just now holds a copy of the input for a moment.
         with pytest.raises(AudioError, match="stopped"):
-            feed()
+            _until(lambda: wake.heard(QUIET))
     finally:
         wake.close()
 

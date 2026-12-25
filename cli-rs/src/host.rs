@@ -385,6 +385,8 @@ impl Tools for Client {
                 Ok(args) => self.gateway.execute(name, &args, cancel),
                 Err(refused) => refused,
             }
+        } else if name == "workspace_copy" {
+            self.copy(args, cancel, approve)
         } else if !tools::local(name) {
             self.gateway.execute(name, args, cancel)
         } else if reviewed {
@@ -608,6 +610,7 @@ mod address_tests;
 mod addresses;
 #[cfg(test)]
 mod callers_tests;
+mod copies;
 #[cfg(test)]
 pub mod tests {
     use super::*;

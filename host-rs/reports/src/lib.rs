@@ -6,6 +6,7 @@
 
 mod chart;
 mod code;
+mod diagram;
 mod html;
 mod icons;
 mod markdown;

@@ -114,6 +114,8 @@ CLIENT_OPS = frozenset(
         "workspace_read",
         "workspace_write",
         "workspace_delete",
+        "workspace_copy",
+        "workspace_rename",
         "read_guide",
         "serve_site",
         "redact_pdf",

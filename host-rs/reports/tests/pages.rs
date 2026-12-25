@@ -9,10 +9,11 @@ use jarvis_reports::{Report, SCRIPT, STYLE, Wrong, call, create, read, update};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-const SAMPLES: [&str; 3] = [
+const SAMPLES: [&str; 4] = [
     include_str!("samples/report.json"),
     include_str!("samples/plan.json"),
     include_str!("samples/charts.json"),
+    include_str!("samples/diagrams.json"),
 ];
 const HOSTILE: &[&str] = &[
     "<script>alert(1)</script>",
@@ -40,6 +41,8 @@ const HOSTILE: &[&str] = &[
     "```chart\n{\"type\":\"bar\",\"title\":\"<script>\",\"unit\":\"</svg>\",\"labels\":[\"\\\" onload=\\\"1\"],\"series\":[{\"name\":\"<b>\",\"values\":[1]}]}\n```",
     "```chart\n{\"type\":\"bar\",\"note\":\"a hidden field\",\"labels\":[\"a\"],\"series\":[{\"values\":[1]}]}\n```",
     "```mermaid\ngraph TD; A-->B\n```",
+    "```mermaid\nflowchart TD\nsubgraph g[\"</svg><script>\"]\nA[\"<script>alert(1)</script>\"] -- \"\\\" onload=1\" --> B[a#60;b#62;#quot;]\nend\n```",
+    "```mermaid\nsequenceDiagram\nparticipant A as </text><script>\nA->>B: <img src=x onerror=alert(1)>\nNote over A,B: </svg>\n```",
     "<details><summary>x</summary>y</details>\n\n<div style=\"position:fixed\">z</div>",
     "&lt;script&gt; &#60;script&#62; &nbsp;&amp; \\<script\\>",
     "a\u{0}b\u{1b}[31mc\u{202e}d\u{2028}e",
@@ -219,8 +222,8 @@ fn assert_all_is_shown(page: &str, of: &str) {
         carried.push(section.name);
         let drawn = body.contains("<figure class=\"chart\">");
         for line in section.content.lines() {
-            // Nor is the word that asks for figures or a chart. The test of charts looks into a chart.
-            if ["```figures", "```chart"].contains(&line)
+            // Nor is the word that asks for a drawing. The test of charts looks into a chart.
+            if ["```figures", "```chart", "```mermaid"].contains(&line)
                 || (drawn && line.starts_with("{\"type\""))
             {
                 continue;
@@ -778,4 +781,177 @@ fn letters_that_nobody_sees_are_left_out() {
 
 fn shown_of(content: &str) -> String {
     jarvis_reports::shown(&page(report("report", content)).unwrap()).unwrap()
+}
+
+/// The drawing in a section with this diagram, or None when it stays text.
+fn drawn(code: &str) -> Option<String> {
+    let page = page(report("report", &format!("```mermaid\n{code}\n```"))).unwrap();
+    assert_harmless(&page, code);
+    let (_, after) = page.split_once("<figure class=\"diagram")?;
+    Some(after.split_once("</figure>").unwrap().0.to_owned())
+}
+
+fn about(code: &str) -> String {
+    let drawing = drawn(code).unwrap_or_else(|| panic!("stays text: {code}"));
+    let (_, after) = drawing.split_once("role=\"img\" aria-label=\"").unwrap();
+    after.split_once('"').unwrap().0.to_owned()
+}
+
+#[test]
+fn a_flowchart_is_drawn_with_all_it_says() {
+    for (code, said) in [
+        ("graph TD; A-->B", "A to B"),
+        (
+            "flowchart LR\nA[Tide table] -->|high| B{Go?}",
+            "Tide table to Go? (high)",
+        ),
+        (
+            "flowchart\nA -- at noon --> B -.-> C ==> D",
+            "A to B (at noon); B to C; C to D",
+        ),
+        ("graph RL\nA & B --> C\nD", "A to C; B to C; D"),
+        (
+            "graph BT\na-b.c<-->d_e\nd_e---f",
+            "a-b.c to and from d_e; d_e with f",
+        ),
+        (
+            "graph TD\nA(\"one (1) [x]\") --> B[/two/]",
+            "one (1) [x] to two",
+        ),
+        (
+            "graph TD\nA[one<br/>two] --o B:::hot\nclassDef hot fill:#f00",
+            "one two to B",
+        ),
+        (
+            "graph TD\n%% a note\nA --> A\nstyle A fill:#fff\nstyle --> A",
+            "A to A; style to A",
+        ),
+        ("---\ntitle: x\n---\ngraph TD\nA ~~~ B", "A; B"),
+        (
+            "graph TD\nA[שלום] --> B[café #amp; 5 #35;]",
+            "שלום to café &amp; 5 #",
+        ),
+        (
+            "graph TD\nsubgraph one[First]\nA-->B\nend\nsubgraph Second\ndirection LR\nC\nend\nB-->C",
+            "A to B; B to C",
+        ),
+    ] {
+        assert_eq!(about(code), format!("Flowchart: {said}"), "{code}");
+    }
+}
+
+#[test]
+fn a_sequence_is_drawn_with_all_it_says() {
+    let said = about(
+        "sequenceDiagram\nautonumber\nactor U as Reader\nU->>+app-x: Asks: when?\nloop twice\napp-x-->>-U: Soon\nend\nNote over U,app-x: Both wait\nU-xU: Leaves",
+    );
+    assert_eq!(
+        said,
+        "Sequence diagram: Reader to app-x: Asks: when?; loop: twice; app-x to Reader: Soon; Note: Both wait; Reader to Reader: Leaves"
+    );
+}
+
+#[test]
+fn a_diagram_that_cannot_be_drawn_whole_stays_text_and_is_named() {
+    let many = |count: usize| {
+        let links: Vec<_> = (0..count)
+            .map(|at| format!("n{at} --> n{}", at + 1))
+            .collect();
+        format!("graph TD\n{}", links.join("\n"))
+    };
+    assert!(drawn(&many(59)).is_some());
+    let talk = |count: usize| format!("sequenceDiagram\n{}", "a->>b: hi\n".repeat(count));
+    assert!(drawn(&talk(80)).is_some());
+    for (code, name) in [
+        ("graph TD\nA --> B\nthis is not one".to_owned(), "Flowchart"),
+        ("graph TD\nA[never closed --> B".to_owned(), "Flowchart"),
+        ("graph TD\nsubgraph s\nA".to_owned(), "Flowchart"),
+        (
+            "graph TD\nsubgraph s\nA\nend\nB --> s".to_owned(),
+            "Flowchart",
+        ),
+        ("graph TD".to_owned(), "Flowchart"),
+        (many(60), "Flowchart"),
+        (format!("graph TD\nA[{}]", "wide ".repeat(40)), "Flowchart"),
+        (
+            format!("graph TD\n%% {}\nA-->B", "x".repeat(12_000)),
+            "Flowchart",
+        ),
+        (talk(81), "Sequence diagram"),
+        (
+            "sequenceDiagram\nA->>B: hi\nloop x".to_owned(),
+            "Sequence diagram",
+        ),
+        ("sequenceDiagram\nwhat".to_owned(), "Sequence diagram"),
+        ("classDiagram\nA <|-- B".to_owned(), "Class diagram"),
+        ("stateDiagram-v2\n[*] --> A".to_owned(), "State diagram"),
+        (
+            "erDiagram\nA ||--o{ B : has".to_owned(),
+            "Entity relationship diagram",
+        ),
+        ("somethingNew\nx".to_owned(), "Diagram"),
+        (String::new(), "Diagram"),
+    ] {
+        let given = report("report", &format!("```mermaid\n{code}\n```"));
+        let page = page(given).unwrap();
+        assert!(!page.contains("<figure class=\"diagram"), "{code}");
+        assert!(page.contains(&format!("{name}\n  <button")), "{code}");
+    }
+}
+
+#[test]
+fn no_diagram_makes_the_page_slow_or_leaves_its_frame() {
+    // Every node linked with the next ones, back and forth, in groups.
+    let mut code = "graph TD\n".to_owned();
+    for at in 0..56 {
+        code += &format!("n{at}[node {at}] -- a word --> n{}\n", at * 7 % 57);
+        code += &format!("n{} --> n{at}\n", at + 1);
+    }
+    let started = Instant::now();
+    let drawing = drawn(&code).unwrap();
+    for hostile in [
+        "[",
+        "(",
+        "-",
+        "a&",
+        "-.",
+        "A--",
+        "subgraph a\n",
+        "#",
+        "<",
+        "\"",
+        "A-->|",
+    ] {
+        let code = format!("graph TD\n{}", hostile.repeat(11_000 / hostile.len()));
+        assert!(drawn(&code).is_none(), "{hostile}");
+        drawn(&format!(
+            "sequenceDiagram\n{}",
+            hostile.repeat(11_000 / hostile.len())
+        ));
+    }
+    assert!(started.elapsed().as_secs() < 5);
+    let sizes = drawing.split_once("viewBox=\"0 0 ").unwrap().1;
+    let mut sizes = sizes.split(['"', ' ']).map(|size| size.parse::<f64>());
+    let (wide, high) = (
+        sizes.next().unwrap().unwrap(),
+        sizes.next().unwrap().unwrap(),
+    );
+    let moved = drawing
+        .split_once("translate(")
+        .unwrap()
+        .1
+        .split_once(')')
+        .unwrap()
+        .0;
+    let (dx, dy) = moved.split_once(' ').unwrap();
+    let (dx, dy): (f64, f64) = (dx.parse().unwrap(), dy.parse().unwrap());
+    for path in drawing.split("<path class=\"link\" d=\"M").skip(1) {
+        let (x, rest) = path.split_once(',').unwrap();
+        let y = rest.split([' ', '"']).next().unwrap();
+        let (x, y) = (
+            x.parse::<f64>().unwrap() + dx,
+            y.parse::<f64>().unwrap() + dy,
+        );
+        assert!((0.0..=wide).contains(&x) && (0.0..=high).contains(&y));
+    }
 }

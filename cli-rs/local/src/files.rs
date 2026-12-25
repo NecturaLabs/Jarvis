@@ -257,15 +257,15 @@ fn not_found(text: &str, find: &str) -> String {
     )
 }
 
-struct Edit {
-    target: PathBuf,
-    chain: Vec<storage::Identity>,
-    before: Option<(Vec<u8>, Info)>,
-    after: Vec<u8>,
+pub(crate) struct Edit {
+    pub target: PathBuf,
+    pub chain: Vec<storage::Identity>,
+    pub before: Option<(Vec<u8>, Info)>,
+    pub after: Vec<u8>,
 }
 
 impl Edit {
-    fn publish(&self, local: &Local, cancel: &AtomicBool) -> Result<()> {
+    pub(crate) fn publish(&self, local: &Local, cancel: &AtomicBool) -> Result<()> {
         local.check(cancel)?;
         let (parent, leaf) = split(&self.target)?;
         if trust::chain(parent)? != self.chain {
@@ -324,7 +324,7 @@ impl Edit {
         if dir.sync().is_err()
             || !trust::chain(parent).is_ok_and(|c| c == chain)
             || !dir
-                .read(leaf, EDIT)
+                .read(leaf, EDIT.max(self.after.len()))
                 .is_ok_and(|(data, _)| data == self.after)
         {
             return Err(Error::uncertain());

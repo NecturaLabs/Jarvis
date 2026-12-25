@@ -16,6 +16,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   tests; `background_checks` under `[client]` has no effect any more.
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.
+- In the terminal client Jarvis can copy a file of any kind, up to 50 MB, from your computer to your files in Jarvis Web or
+  back, and rename a file there. A copy never replaces a file, and keys and logins stay on your computer. Your server has to
+  be updated as well.
+- Reports and plans draw Mermaid flowcharts and sequence diagrams, in light and dark. Their text stands below each
+  drawing. Other kinds, and a diagram that cannot be drawn whole, stay text under the name of their kind.
+- In the terminal client Jarvis can read and change a long report or plan section by section. The list of remote
+  documents says which pages are reports or plans, once your server is updated as well.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
@@ -1624,6 +1631,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   ends after 5 seconds with what it found and how to go on. It used to walk everything below the open folder,
   caches first, which took very long from a home folder and never found a folder. Searching for text uses several threads.
   Jarvis also knows which drives the PC has, and a request that you stop keeps in mind what it was looking for.
+- After a change in a project of yours that has no linter, the terminal client no longer searches for one or tries to
+  install one. It says in one sentence that the code was not linted.
+- A shared report, plan or site gets the whole window instead of a narrow card, on phones too.
 - When Jarvis looks for something in the terminal client that is not there, it stops after a few searches, says where it
   looked and asks, instead of searching on for minutes. A search for text also tells which names hold the words.
 - In the terminal client and in Jarvis Web, a check that needs a shell runs, in every permission mode. A command such as

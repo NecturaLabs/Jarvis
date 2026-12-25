@@ -322,7 +322,9 @@ pub fn schemas(
             let purpose = match group {
                 "preview" => "Test a local page in an isolated browser",
                 "music" => "Control Spotify",
-                "workspace" => "Work with remote files only on request, not local project files",
+                "workspace" => {
+                    "Work with remote files, or copy files there and back, only on request, not local project files"
+                }
                 "artifacts" => "Manage remote documents",
                 "sites" => "Publish and manage the user's sites on Jarvis Web",
                 _ => "Load this group’s tools",

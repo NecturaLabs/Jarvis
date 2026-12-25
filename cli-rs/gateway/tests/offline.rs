@@ -45,6 +45,7 @@ struct Request {
     route: String,
     bearer: String,
     body: Value,
+    raw: Vec<u8>,
 }
 
 fn receive(socket: &TcpStream) -> Request {
@@ -58,6 +59,7 @@ fn receive(socket: &TcpStream) -> Request {
     let method = fields.next().unwrap().to_owned();
     let route = fields.next().unwrap().to_owned();
     let mut bearer = String::new();
+    let mut kind = String::new();
     let mut length = 0;
     for line in (&mut reader).lines() {
         let header = line.unwrap();
@@ -67,13 +69,14 @@ fn receive(socket: &TcpStream) -> Request {
         let (key, value) = header.split_once(':').unwrap();
         match key.to_ascii_lowercase().as_str() {
             "authorization" => bearer = value.trim().into(),
+            "content-type" => kind = value.trim().into(),
             "content-length" => length = value.trim().parse().unwrap(),
             _ => (),
         }
     }
     let mut raw = vec![0; length];
     reader.read_exact(&mut raw).unwrap();
-    let body = if length == 0 {
+    let body = if length == 0 || kind == "application/octet-stream" {
         Value::Null
     } else {
         serde_json::from_slice(&raw).unwrap()
@@ -83,6 +86,7 @@ fn receive(socket: &TcpStream) -> Request {
         route,
         bearer,
         body,
+        raw,
     }
 }
 
@@ -1909,5 +1913,190 @@ fn a_report_is_sent_and_shown_as_what_it_is_made_from() {
     ] {
         assert_eq!(g.execute(name, &args, &RUN)["ok"], false, "{args}");
     }
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_file_is_sent_and_fetched_as_it_is() {
+    let (server, worker) = serve(7, |i, r, s| {
+        let (path, _) = r.route.split_once('?').unwrap();
+        assert_eq!(path.rsplit('/').next(), Some(["upload", "download"][i / 5]));
+        match i {
+            0 => {
+                assert_eq!((&*r.method, &*r.raw), ("POST", &[0, 255, b'{'][..]));
+                assert!(r.route.ends_with("?path=plans%2Fa+b.png"), "{}", r.route);
+                reply(s, json!({"path":"plans/a b.png","size":3}));
+            }
+            1 => respond(s, 404, "", ""),
+            2 => respond(s, 409, "", r#"{"error":"File exists."}"#),
+            3 => respond(s, 422, "", r#"{"error":"Programs are not kept here."}"#),
+            4 => respond(s, 500, "", ""),
+            _ => respond(s, 200, "", "12345"),
+        }
+    });
+    let (_state, g) = fixture(&server, FRESH);
+    let send = || g.send_file("plans/a b.png", &[0, 255, b'{'], &RUN);
+    assert_eq!(send()["acted"], true);
+    for (reason, words) in [
+        ("blocked", "too old"),
+        ("blocked", "nothing was replaced"),
+        ("blocked", "Programs are not kept here."),
+        ("uncertain", "could not confirm"),
+    ] {
+        let said = send();
+        assert_eq!(said["reason"], reason, "{said}");
+        assert!(said["text"].as_str().unwrap().contains(words), "{said}");
+    }
+    assert_eq!(g.fetch_whole("a.png", 5, &RUN).unwrap(), b"12345");
+    let refused = g.fetch_whole("a.png", 4, &RUN).unwrap_err();
+    assert_eq!(refused["ok"], false);
+    for path in ["../a", "/a", "a//b", ""] {
+        assert_eq!(g.send_file(path, b"1", &RUN)["dispatched"], false);
+        assert_eq!(g.fetch_whole(path, 5, &RUN).unwrap_err()["ok"], false);
+    }
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_rename_names_the_file_that_was_listed() {
+    let revision = "b".repeat(64);
+    let held = revision.clone();
+    let (server, worker) = serve(5, move |i, r, s| match i {
+        0 | 2 | 3 | 4 => {
+            assert!(r.route.ends_with("/files?path=docs"), "{}", r.route);
+            reply(
+                s,
+                json!({"entries":[{"kind":"dir","path":"docs/old","size":0},
+                    {"kind":"file","path":"docs/a.txt","size":1,"revision":held}]}),
+            )
+        }
+        _ => {
+            assert!(r.route.ends_with("/workspace/rename"));
+            let asked = json!({"path":"docs/a.txt","name":"b.txt","revision":held});
+            assert_eq!(r.body, asked);
+            reply(s, json!({"path":"docs/b.txt"}))
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let mut rename = |path: &str, name: &str| {
+        g.execute("workspace_rename", &json!({"path":path,"name":name}), &RUN)
+    };
+    let done = rename("docs/a.txt", "b.txt");
+    assert_eq!(done["text"], "Renamed remote docs/a.txt to docs/b.txt.");
+    assert_eq!(done["acted"], true);
+    for (path, name) in [
+        ("docs/none.txt", "b"),
+        ("docs/old", "b"),
+        ("docs/A.txt", "b"),
+    ] {
+        let refused = rename(path, name);
+        assert_eq!(
+            (&refused["ok"], &refused["acted"]),
+            (&json!(false), &json!(false))
+        );
+    }
+    assert_eq!(rename("docs/a.txt", "more/b.txt")["dispatched"], false);
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_long_report_is_read_and_changed_by_section() {
+    let path = "artifacts/plans/garden.html";
+    let long = "A <b>pond</b>. ".repeat(4_000);
+    let section = |name: &str, content: &str| json!({"name":name,"icon":"goal","content":content});
+    let goal = section("Goal", "Water.");
+    let report =
+        json!({"kind":"plan","title":"Garden","sections":[goal, section("Digging", &long)]});
+    let sent = |mark: &str| {
+        json!({"path":path,"content":"<!doctype html>","report":report,"revision":mark.repeat(64),
+            "truncated":true,"complete":false,"binary":false,"conditional_delete":true})
+    };
+    let (one, two) = (sent("a"), sent("b"));
+    let (server, worker) = serve(9, move |i, r, s| match i {
+        0..=2 | 4 | 5 | 7 => {
+            assert!(r.route.contains("/file?"), "{i}: {}", r.route);
+            reply(s, if i < 5 { one.clone() } else { two.clone() })
+        }
+        _ => {
+            assert!(r.route.ends_with("/update"), "{i}: {}", r.route);
+            let mark = if i == 3 { "a" } else { "b" };
+            assert_eq!(r.body["revision"], mark.repeat(64));
+            reply(s, json!({"path":path,"size":27_010}))
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let update = |sections: Value| json!({"path":path,"sections":sections});
+    let read = |g: &mut Gateway, section: Option<&str>| {
+        let args = section.map_or(
+            json!({"path":path}),
+            |name| json!({"path":path,"section":name}),
+        );
+        g.execute("workspace_read", &args, &RUN)
+    };
+    let refused = |g: &mut Gateway, args: Value| {
+        let said = g.execute("artifact_update", &args, &RUN);
+        assert_eq!(said["reason"], "stale", "{said}");
+        assert_eq!(said["dispatched"], false);
+    };
+    // Its outline names the sections, and what they hold is not there.
+    let outline = read(&mut g, None);
+    let text = outline["text"].as_str().unwrap();
+    assert!(
+        text.contains("\"Digging\"") && !text.contains("pond"),
+        "{text}"
+    );
+    assert_eq!(outline["truncated"], true);
+    assert!(outline["note"].as_str().unwrap().contains("outline"));
+    refused(&mut g, update(json!([goal])));
+    refused(&mut g, update(json!([section(" Goal\u{7} ", "None.")])));
+    let part = read(&mut g, Some("Goal"));
+    assert_eq!(part["text"], goal.to_string());
+    refused(&mut g, update(json!([goal, section("Digging", "None.")])));
+    let delete = g.execute("artifact_delete", &json!({"path":path}), &RUN);
+    assert_eq!(delete["ok"], false);
+    // A section that is there is no new one, whatever was read before it.
+    let none = read(&mut g, Some("Goals"));
+    assert!(none["text"].as_str().unwrap().contains("Goal, Digging"));
+    let done = g.execute("artifact_update", &update(json!([goal])), &RUN);
+    assert_eq!(done["ok"], true, "{done}");
+    // Each change needs a new look, and all of it one version.
+    refused(&mut g, update(json!([goal])));
+    read(&mut g, Some("Goal"));
+    read(&mut g, None);
+    refused(&mut g, update(json!([goal])));
+    let both = json!({"path":path,"status":"Begun","sections":[section("Fish", "Two.")]});
+    assert_eq!(g.execute("artifact_update", &both, &RUN)["ok"], true);
+    read(&mut g, Some("Goal"));
+    let args = update(json!([goal]));
+    assert_eq!(g.execute("artifact_update", &args, &RUN)["ok"], true);
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_list_says_which_pages_are_reports() {
+    let row = |name: &str| json!({"kind":"file","path":format!("artifacts/plans/{name}"),"size":3});
+    let (server, worker) = serve(2, move |i, _, s| {
+        let mut plan = row("garden.html");
+        let mut said = json!({});
+        if i == 0 {
+            plan["artifact"] = json!("plan");
+            said["artifact_kinds"] = json!(true);
+        }
+        said["entries"] = json!([plan, row("own.html"), row("a.md")]);
+        reply(s, said)
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let mut list = || {
+        let said = g.execute("artifact_list", &json!({"category":"plans"}), &RUN);
+        said["text"].as_str().unwrap().to_owned()
+    };
+    let now = list();
+    assert!(now.contains("garden.html (plan, 3 bytes)"), "{now}");
+    assert!(
+        now.contains("own.html (web page, not a report, 3 bytes)"),
+        "{now}"
+    );
+    let before = list(); // from an older server
+    assert!(before.contains("garden.html (html, 3 bytes)"), "{before}");
     worker.join().unwrap();
 }

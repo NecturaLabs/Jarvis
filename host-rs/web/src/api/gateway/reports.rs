@@ -153,6 +153,34 @@ impl Api {
     }
 }
 
+/// How many pages of a folder are read to say what they are.
+const MOST_NAMED: usize = 100;
+
+/// Says of each page in a list of artifacts whether it is a report or a plan. Any other page there was
+/// not built here, so it cannot be changed as one.
+pub fn name_kinds(root: &Inside, list: &mut Map<String, Value>) {
+    let entries = list.get_mut("entries").and_then(Value::as_array_mut);
+    let rows = entries
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut);
+    let pages = rows.filter(|row| {
+        let path = row.get("path").and_then(Value::as_str).unwrap_or_default();
+        is_path(path) && kind(path) == "html"
+    });
+    let mut is_all = true;
+    for (at, row) in pages.enumerate() {
+        if at == MOST_NAMED {
+            is_all = false;
+            break;
+        }
+        if let Some(mut report) = report_of(root, row) {
+            row.insert("artifact".to_owned(), report["kind"].take());
+        }
+    }
+    list.insert("artifact_kinds".to_owned(), is_all.into());
+}
+
 /// What the page of a report was made from. A file that is shown as no text has none.
 fn report_of(root: &Inside, file: &Map<String, Value>) -> Option<Value> {
     let path = file.get("path")?.as_str()?;

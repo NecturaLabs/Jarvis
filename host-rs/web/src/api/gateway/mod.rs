@@ -8,6 +8,7 @@ pub mod chat;
 mod messages;
 mod recent;
 mod reports;
+pub use reports::name_kinds;
 pub mod research;
 pub mod voice;
 mod words;
