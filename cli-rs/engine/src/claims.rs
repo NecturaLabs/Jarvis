@@ -1,6 +1,5 @@
-//! Cleans the words of an answer. One that is said aloud is also checked against the tools that ran:
-//! whoever only hears it sees no list of what was done. A typed one is the model's own word, unless it
-//! tells of something done and nothing ran at all.
+//! Cleans the words of an answer and checks them against the tools that ran in this turn. One that is
+//! shown beside its steps is the model's own word, unless nothing ran at all or an end is unknown.
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
@@ -59,9 +58,9 @@ pub struct Guard {
     /// Answers are in another language, and say this of an action that did not go through.
     #[serde(skip)]
     pub status: Option<crate::Status>,
-    /// The answer is read next to the steps that led to it, so what it says of them is not doubted.
+    /// The steps are shown above the answer, so what it says of them is not doubted.
     #[serde(skip)]
-    pub typed: bool,
+    pub shown: bool,
 }
 
 const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
@@ -252,7 +251,7 @@ impl Guard {
             return line.clone();
         }
         let words = visible(reply, false);
-        if self.typed && !words.is_empty() {
+        if self.shown && !self.uncertain && !words.is_empty() {
             return self.with_site(words);
         }
         let prose = code().replace_all(&words, "`code`");
@@ -366,7 +365,7 @@ impl Guard {
         }
         let mut words = visible(draft, true);
         // Never stream the first half of an unsupported report after a refusal.
-        if !self.typed && (self.uncertain || !self.missed.is_empty()) {
+        if self.uncertain || !self.shown && !self.missed.is_empty() {
             let end = pattern!(r"[.!?](?:\s|$)|\n")
                 .find_iter(&words)
                 .last()?
@@ -441,9 +440,9 @@ impl Guard {
             );
         }
         let prose = code().replace_all(words, "`code`");
-        if self.typed {
+        if self.shown && !self.uncertain {
             let report = report_of(&prose);
-            let idle = !self.worked && self.missed.is_empty() && !self.uncertain;
+            let idle = !self.worked && self.missed.is_empty();
             return if idle && claimed_deeds(&report, false) > 0 && !self.recap(&report) {
                 Err(NOTHING_RAN.into())
             } else {

@@ -104,13 +104,13 @@ fn a_call_in_place_of_the_rest_keeps_the_words_beside_it() {
 
 #[test]
 fn every_answer_of_a_request_has_all_its_parts() {
-    // Said aloud, the first one is rejected, as nothing was sent.
+    // The first one is rejected, as nothing was sent.
     let long = |text: &str, end: &str| {
         let parts = (0..10).map(|n| cut(&format!("{text} {n}. ")));
         parts.chain([say(end)]).collect::<Vec<_>>()
     };
     let script = [long("Tide", "I sent the email."), long("Ebb", "End.")].concat();
-    let said = answer(script, |rt| rt.abilities.speaks = true);
+    let said = answer(script, |_| {});
     assert!(
         said.starts_with("Ebb 0.") && said.ends_with("Ebb 9. End."),
         "{said}"
@@ -217,10 +217,10 @@ impl Interaction for Hears<'_> {
     }
 }
 
-/// Words that the check of a spoken answer sends back: a true report of work, one of a step that failed,
+/// Words that the check of an answer sends back where nobody sees the steps: a true report of work, one of a step that failed,
 /// and one of something that no call of this request did.
 #[test]
-fn a_typed_answer_stands_as_the_model_wrote_it() {
+fn an_answer_beside_its_steps_stands_as_the_model_wrote_it() {
     let run = |command: &str| calls(&[("run_command", json!({"command":command}))]);
     for answer in [
         "Fixed. Verified: share(100, 2) gives 50 and share(10, 3) gives 3.",
@@ -238,6 +238,7 @@ fn a_typed_answer_stands_as_the_model_wrote_it() {
             let ok = args["command"] != "make";
             json!({"ok":ok,"text":"Ran.","started":true,"exit_code":i64::from(!ok),"reason":if ok {"ok"} else {"failed"}})
         });
+        rt.abilities.shown = true;
         let mut ui = person(|_| "once");
         let said = rt
             .turn("Mend it", &AtomicBool::new(false), &mut ui)
@@ -248,13 +249,14 @@ fn a_typed_answer_stands_as_the_model_wrote_it() {
 }
 
 #[test]
-fn a_typed_answer_that_tells_of_a_deed_when_nothing_ran_goes_back_once() {
+fn a_deed_when_nothing_ran_goes_back_once() {
     let claim = "I've saved the word heron for every chat.";
     for (second, wanted) in [
         ("I have not saved it.", "I have not saved it."),
         (claim, claim),
     ] {
         let (mut rt, world) = chat(vec![say(claim), say(second), say("Other.")]);
+        rt.abilities.shown = true;
         let mut ui = person(|_| "once");
         let said = rt
             .turn("Remember heron", &AtomicBool::new(false), &mut ui)
@@ -264,15 +266,26 @@ fn a_typed_answer_that_tells_of_a_deed_when_nothing_ran_goes_back_once() {
     }
 }
 
-/// Whoever only hears an answer cannot look at the steps above it.
+/// The steps cannot show how an action ended that was cut off.
 #[test]
-fn a_spoken_answer_still_needs_something_behind_it() {
-    let (mut rt, world) = chat(vec![say("I sent the email."), say("I sent the email.")]);
-    rt.abilities.speaks = true;
+fn an_action_with_an_unknown_end_is_not_reported_as_done() {
+    let send = calls(&[("run_command", json!({"command":"send the letter"}))]);
+    let (mut rt, world) = chat(vec![
+        send,
+        say("I sent the letter."),
+        say("I sent the letter."),
+    ]);
+    rt.abilities.shown = true;
+    rt.host.runs = Box::new(
+        |_, _, _| json!({"ok":false,"started":true,"uncertain":true,"reason":"interrupted","text":"Unknown."}),
+    );
     let mut ui = person(|_| "once");
     let said = rt
         .turn("Send it", &AtomicBool::new(false), &mut ui)
         .unwrap();
-    assert!(said.starts_with("I couldn't confirm"), "{said}");
-    assert_eq!(world.asked.borrow().len(), 2);
+    assert!(
+        said.contains("I couldn't confirm whether the action"),
+        "{said}"
+    );
+    assert_eq!(world.asked.borrow().len(), 3);
 }

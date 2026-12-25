@@ -33,7 +33,8 @@ fn whatever_the_last_step_brings_the_request_ends_with_an_answer() {
     for (last, wanted) in [
         (say("High at nine."), "High at nine."),
         (recorded, "High at nine."),
-        (say("I sent the email."), "I sent the email."),
+        // Nothing was sent, and there is no second try.
+        (say("I sent the email."), "I couldn't confirm"),
         (say(""), OVER),
         (cut_call(), OVER),
         (calls(&[read(2)]), OVER),
@@ -240,7 +241,6 @@ fn a_restart_keeps_what_is_used_up_and_says_so_again() {
     ];
     let (mut rt, world) = limited(script, 3, 50);
     rt.abilities.checkpoints = true;
-    rt.abilities.speaks = true;
     ask(&mut rt);
     let (_, _, state) = world.kept.borrow().last().unwrap().clone();
     assert_eq!(state["progress"]["state"]["over"], true);

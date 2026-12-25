@@ -103,6 +103,10 @@ impl Answered {
 fn tries_for(speaks: bool) -> u8 {
     if speaks { 1 } else { 2 }
 }
+/// The same for what it claims. Whoever sees the steps can tell.
+fn claim_tries(abilities: &Abilities) -> u8 {
+    tries_for(abilities.speaks || abilities.shown)
+}
 
 /// What the model reads after a call that the length limit cut.
 fn cut_call(own: Option<&str>) -> String {
@@ -735,7 +739,7 @@ impl<H: Host> Runtime<H> {
                         quiet: false,
                     }));
                 }
-                Err(correction) if *corrections == 0 && !last_step => {
+                Err(correction) if *corrections < claim_tries(&self.abilities) && !last_step => {
                     *corrections += 1;
                     *rejected = Some(messages.len());
                     messages.extend(second_try(&draft, &correction));
@@ -1220,7 +1224,9 @@ impl<H: Host> Runtime<H> {
                         Ok(answer) => {
                             return Ok(Some(Answered::new(answer, messages.len() - 1)));
                         }
-                        Err(correction) if *corrections == 0 && !last_step => {
+                        Err(correction)
+                            if *corrections < claim_tries(&self.abilities) && !last_step =>
+                        {
                             *corrections += 1;
                             messages.pop();
                             *rejected = Some(messages.len());

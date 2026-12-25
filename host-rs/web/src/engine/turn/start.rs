@@ -252,6 +252,7 @@ impl Start<'_> {
                 "waits": true,
                 "streams": true,
                 "steps": true,
+                "shown": true,
                 "checkpoints": true,
                 "pictures": self.sees,
             },

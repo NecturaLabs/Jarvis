@@ -50,6 +50,7 @@ pub fn abilities(channel: &str) -> Abilities {
     };
     match channel {
         "interactive" => Abilities {
+            shown: true,
             unlimited: true,
             waits: true,
             wakes: true,
@@ -67,6 +68,7 @@ pub fn abilities(channel: &str) -> Abilities {
             ..all
         },
         "one-shot" | "listen" => Abilities {
+            shown: channel == "one-shot",
             unlimited: true,
             unattended: channel == "one-shot",
             auto_edits: true,
@@ -75,6 +77,7 @@ pub fn abilities(channel: &str) -> Abilities {
             ..all
         },
         "editor" => Abilities {
+            shown: true,
             cites: true,
             streams: true,
             activity: true,

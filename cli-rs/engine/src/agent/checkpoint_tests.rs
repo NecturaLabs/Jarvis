@@ -87,10 +87,9 @@ fn an_action_cut_off_by_a_restart_is_unknown_and_never_repeated() {
         .into_iter()
         .find(|(_, _, state)| state["progress"]["running"].is_string())
         .unwrap();
-    // The model tries the same again, and then says aloud that it worked.
+    // The model tries the same again, and then claims that it worked.
     let answers = vec![command(), say("I sent the letter."), say("I am not sure.")];
     let (mut rt, world) = with_checkpoints(answers);
-    rt.abilities.speaks = true;
     assert_eq!(resume(&mut rt, state, &[]).unwrap(), "I am not sure.");
     assert!(world.ran.borrow().is_empty());
     let asked = world.asked.borrow();

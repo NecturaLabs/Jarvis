@@ -221,7 +221,8 @@ blocked commands. When Jarvis changes files or runs commands three times without
 updating its list, the CLI shows it the list again.
 
 A final answer appears as Jarvis wrote it. The steps above it show what ran and how it ended. Only an
-answer that tells of something done when nothing ran goes back to Jarvis, once.
+answer that tells of something done when nothing ran, or when nobody knows how it ended, goes back to
+Jarvis, once.
 
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,
