@@ -32,6 +32,7 @@ NATIVE = {
     ),
     "project_setup": "Start a new project or restructure one.",
     "testing": "Build behavior test first, or write and fix tests.",
+    "databases": "Find, count or change data in a database, or write queries and schemas.",
     "game_design": "Build, design or improve a game.",
     "rendered_ui": "Check a running page visually or test interactions.",
     "documentation": "Write or review project documentation.",

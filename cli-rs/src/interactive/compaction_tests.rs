@@ -993,11 +993,13 @@ fn a_long_command_output_reaches_the_model_without_its_middle() -> Result<()> {
         output.contains("\n1\n2\n") && output.contains("\n3000"),
         "{output}"
     );
-    assert!(output.contains("characters left out") && !output.contains("\n1200\n"));
-    assert!(
-        output.contains("<persisted-output")
-            && output.len() < jarvis_engine::agent::COMMAND_CHARS + 800
-    );
+    assert!(output.contains("lines are left out here") && !output.contains("\n1200\n"));
+    assert!(output.len() < jarvis_engine::agent::COMMAND_CHARS + 800);
+    // The one file that is named holds all of it.
+    assert!(!output.contains("<persisted-output"), "{output}");
+    let (_, path) = output.split_once("All of it: ").unwrap();
+    let all = fs::read_to_string(path.split_once(']').unwrap().0)?;
+    assert!(all.starts_with("1\n2\n") && all.contains("\n1200\n") && all.ends_with("3000\n"));
     Ok(())
 }
 

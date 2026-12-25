@@ -98,6 +98,7 @@ impl<H: Host> Runtime<H> {
                  - frontend_design: design, sketch, plan or redesign any UI or screen (even for one sentence or no files; give text only when asked for a description).\n\
                  - project_setup: start a new project or app, restructure one or tidy it up, together with the other guides that match. It includes linting.\n\
                  - testing: build new behavior in code, or write, fix or review tests.\n\
+                 - databases: find, count, compare or change something in a database, or write queries or a schema.\n\
                  - game_design: build, plan, restyle or improve any game, together with frontend_design.\n\
                  - rendered_ui: audit/test a running UI. linting: lint config or checks in an existing project. documentation: write or review docs.\n\
                  Bug + security -> request BOTH project_repair and security_guidance together. \

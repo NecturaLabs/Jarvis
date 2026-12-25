@@ -431,6 +431,7 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
                     "frontend_design",
                     "project_setup",
                     "testing",
+                    "databases",
                     "game_design",
                     "rendered_ui",
                     "security_guidance",
@@ -840,4 +841,40 @@ fn a_task_list_left_behind_is_shown_to_the_model_again() {
     assert_eq!(turn.stale_list("write_file", false, &conv), None);
     turn.plan_entries = Some(vec![json!({"content":"Set up","status":"completed"})]);
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
+}
+
+#[test]
+fn a_second_search_in_vain_is_told_to_doubt_what_it_assumes() {
+    let mut turn = Turn::default();
+    let query = |sql: &str| json!({"command":format!("sqlite3 shop.db \"{sql}\"")});
+    let none = json!({"ok":true,"exit_code":0,"text":"exit 0"});
+    let some = json!({"ok":true,"exit_code":0,"text":"exit 0\n12|Lamp"});
+    let empty = json!({"ok":true,"entries":[],"text":"No entries."});
+    let ask = "select * from goods where id = 12";
+    let mut hint = |name: &str, args: &Value, result: &Value| {
+        turn.fruitless_hint(name, args, result).is_some()
+    };
+    assert!(!hint("run_command", &query(ask), &none));
+    assert!(!hint(
+        "read_guide",
+        &json!({"id":"databases"}),
+        &json!({"ok":true})
+    ));
+    assert!(hint("search_files", &json!({"query":"12"}), &empty));
+    // It counts from the start again, and whatever finds something ends it.
+    assert!(!hint("run_command", &query(ask), &none));
+    assert!(!hint(
+        "run_command",
+        &query("select name from goods"),
+        &some
+    ));
+    assert!(!hint("run_command", &query(ask), &none));
+    // A quiet command that looks for nothing is no search.
+    assert!(!hint("run_command", &json!({"command":"mkdir out"}), &none));
+    assert!(!hint(
+        "run_command",
+        &json!({"command":"grep -r lamp ."}),
+        &json!({"ok":false,"exit_code":1,"text":"exit 1"})
+    ));
+    assert!(hint("run_command", &query(ask), &none));
 }

@@ -297,7 +297,7 @@ and its instructions. The remaining optional groups still use `use_tools`.
 A guide can inform a read-only plan even if a command or preview it describes
 is unavailable. Reading a guide grants no access to those tools.
 
-Jarvis can combine guides for repairs, design, games, project setup, testing, rendered UI checks, linting,
+Jarvis can combine guides for repairs, design, games, project setup, testing, databases, rendered UI checks, linting,
 documentation and security. A repair to an upload handler calls for both
 `project_repair` and `security_guidance`. Editing a file alone does not imply
 a change to file handling. The client checks each call independently.

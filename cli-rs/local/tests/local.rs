@@ -3172,3 +3172,45 @@ fn a_cmdlet_runs_in_powershell_and_says_plainly_what_is_wrong() {
     );
     assert_eq!(code["exit_code"], 7, "{code}");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_error_inside_a_script_that_ends_well_is_named() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let done = call(
+        &mut l,
+        "run_command",
+        json!({"command":"for n in 1 2; do no-such-program $n; done; echo over"}),
+    );
+    assert_eq!(done["exit_code"], 0, "{done}");
+    let text = done["model_text"].as_str().unwrap();
+    assert!(
+        text.contains("A part before it failed: ") && text.contains("no-such-program"),
+        "{text}"
+    );
+    let done = call(
+        &mut l,
+        "run_command",
+        json!({"command":"echo 'Parse error near line 1: no such column: nr'; echo over"}),
+    );
+    assert!(
+        done["model_text"]
+            .as_str()
+            .unwrap()
+            .contains("no such column: nr"),
+        "{done}"
+    );
+    let done = call(
+        &mut l,
+        "run_command",
+        json!({"command":"echo '1 part not found'"}),
+    );
+    assert!(
+        !done["model_text"]
+            .as_str()
+            .unwrap()
+            .contains("A part before"),
+        "{done}"
+    );
+}

@@ -16,11 +16,14 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    LazyLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 /// The most the model gets of what one command printed. Of more it gets the start and the end.
-const SHOWN: usize = 16_000;
+const SHOWN: usize = 11_000;
 const TEST_TAIL: u64 = 8_192;
 /// The most one may print. The file would fill the drive.
 const TOO_MUCH: u64 = 256 << 20;
@@ -351,6 +354,22 @@ pub(crate) struct Way<'a> {
     pub limit: Duration,
 }
 
+/// What a shell or `sqlite3` prints about a part of a script that failed, while the script as a
+/// whole ends with the exit code of its last part.
+fn broken(printed: &str) -> Option<&str> {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)^(?:(?:/\S*/)?(?:ba|da|z)?sh: .*(?:not found|[Ss]yntax error|unexpected|No such file|Permission denied)",
+            r"|\S*: command not found",
+            r"|(?:Parse|Runtime) error near line \d",
+            r"|.*(?:is not recognized as (?:an internal or external command|a name of a cmdlet|the name of a cmdlet)))",
+            r".*$"
+        ))
+        .unwrap()
+    });
+    WORDS.find(printed).map(|found| found.as_str().trim())
+}
+
 enum Look {
     Ended(i32),
     Stopped(&'static str),
@@ -538,6 +557,15 @@ impl Local {
                     note: None,
                     task: None,
                 };
+                if code == 0
+                    && !way.private
+                    && let Some(line) = broken(&printed(&output))
+                {
+                    let line: String = line.chars().take(200).collect();
+                    exit.note = Some(format!(
+                        "Exit 0 is only how the last part ended. A part before it failed: {line}"
+                    ));
+                }
                 output.keep(truncated);
                 if tree.alive() {
                     if stays {

@@ -14,6 +14,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   command there, and the status shows the newest line of a command
   ([ADR 0090](docs/adr/0090-commands-run-beside-the-chat.md)). This replaces the sandboxed background run of Python unit
   tests; `background_checks` under `[client]` has no effect any more.
+- The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
+  queries.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
@@ -1593,6 +1595,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   three minutes for one that had already failed.
 - On Windows, commands with PowerShell cmdlets run in PowerShell instead of failing in `cmd.exe`, and Jarvis knows
   which shell its commands run in.
+- When a part of a shell script fails and the script still ends with exit 0, Jarvis is told so. After two searches in a row
+  that found nothing it is reminded to doubt what it assumed, instead of searching wider.
 - Of a long output Jarvis gets the start and the end, how much is missing between them, and a file with all of it.
 - The terminal client and Jarvis Web read only the part of a file that they need. `read_file` begins at a line, says how long
   the file is, and gives an outline of a long one with line numbers. It took a line number for a place among the
