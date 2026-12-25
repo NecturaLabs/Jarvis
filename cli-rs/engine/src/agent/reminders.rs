@@ -54,8 +54,9 @@ impl Turn {
     ) -> Option<String> {
         if name == "todo_write" {
             self.since_list = 0;
-        } else if matches!(name, "write_file" | "run_command") || last && self.since_list > 0 {
-            // Reading after a change is often the start of the next task.
+        } else if last && (self.since_list > 0 || matches!(name, "write_file" | "run_command")) {
+            // Calls made side by side are one step. Reading after a change is often the start of the
+            // next task.
             self.since_list += 1;
         }
         if !last || self.since_list < STALE_LIST {

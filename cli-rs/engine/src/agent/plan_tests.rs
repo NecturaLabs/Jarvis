@@ -824,10 +824,11 @@ fn a_task_list_left_behind_is_shown_to_the_model_again() {
     assert!(note.contains("- [>] Set up\n- [ ] Test it"), "{note}");
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
     assert_eq!(turn.stale_list("todo_write", true, &conv), None);
-    // It waits for the last call of a group.
+    // It waits for the last call of a group, and a group is one step however much it holds.
     for _ in 0..9 {
         assert_eq!(turn.stale_list("write_file", false, &conv), None);
     }
+    assert_eq!(turn.stale_list("write_file", true, &conv), None);
     turn.plan_entries = Some(vec![json!({"content":"Set up","status":"completed"})]);
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
 }
