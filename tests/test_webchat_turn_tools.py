@@ -278,7 +278,7 @@ def test_an_artifact_changes_only_as_it_was_read(beside: Asks) -> None:
     )
     (call,) = [one["call"] for one in told.tools if "call" in one]
     assert call.get("read")
-    assert told.ended.startswith("**Verification** Changes saved.")
+    assert "Verification" not in told.ended
 
 
 @pytest.mark.parametrize("typed", ["words", "password", "", "more"])

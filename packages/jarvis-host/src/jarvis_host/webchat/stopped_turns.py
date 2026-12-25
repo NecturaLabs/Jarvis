@@ -36,11 +36,13 @@ def keep(kept: Kept, *, replaced: bool) -> bool:
     steers it took, its partial reply and its steps, so the chat shows it, and what it did
     and where its text came from (`stopped_turn`), so the next request reads it. Stopped
     before any of that, the page gives the words back instead, unless another message
-    `replaced` it: that one is running by then, and these words would be nowhere.
+    `replaced` it: that one is running by then, and these words would be nowhere. A summary
+    of the chat that the request made is kept in any case, so the next one need not make it again.
     """
     web_turn = kept.web_turn
     partial = (web_turn.changed or web_turn.partial).strip()
     if not partial and not web_turn.steps.acted() and not replaced:
+        kept.chats.keep_summary(kept.key, web_turn.summary)
         return False
     kept.chats.add(
         kept.key,
@@ -56,6 +58,7 @@ def keep(kept: Kept, *, replaced: bool) -> bool:
         sent=kept.sent,
         request=web_turn.run_id,
         memory=stopped_turn(web_turn, kept.words, partial),
+        summary=web_turn.summary,
         stopped=True,
     )
     return True

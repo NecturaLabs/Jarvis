@@ -9,7 +9,7 @@ use tokio::runtime::Handle;
 
 use super::{
     Answer, Api, Asked, Said, is_id,
-    send::{MESSAGE, RUN, SENT, bad, id_or_none, named, typed, wish, wordless},
+    send::{MESSAGE, RUN, SENT, bad, id_or_none, named, typed, wish, wordless, zone},
 };
 use crate::{
     runs::{Kind, Manner, Place, Queued, Run, are_there, is_compact, new_id},
@@ -64,6 +64,7 @@ impl Api {
             speak: flag("speak"),
             opus: flag("speak") && asked.words("audio") == Some("opus"),
             effort: effort.unwrap_or_default().to_owned(),
+            timezone: zone(asked.body.get("timezone")),
             web_owner: user.owner,
             session: asked.session(),
             ..Queued::new(words.to_owned())?

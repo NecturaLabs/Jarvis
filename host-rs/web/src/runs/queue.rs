@@ -17,6 +17,7 @@ use jarvis_program::{
     log::{Event, Level},
     pyjson,
 };
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -56,6 +57,9 @@ pub struct Queued {
     pub speak: bool,
     pub opus: bool,
     pub effort: String,
+    /// Where the user is who sent it, or "" for where this computer is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
     /// The owner sent it.
     pub web_owner: bool,
     /// The browser session that queued it.
@@ -134,6 +138,7 @@ impl Queued {
             effort: words("effort")
                 .filter(|effort| effort.is_empty() || is_effort(effort))?
                 .to_owned(),
+            timezone: known_zone(words("timezone").unwrap_or_default()).to_owned(),
             web_owner: flag("web_owner")?,
             session: String::new(),
             kind,
@@ -141,6 +146,14 @@ impl Queued {
             images,
         })
     }
+}
+
+/// The name of a time zone, or "" for one that is in no zone database.
+pub fn known_zone(name: &str) -> &str {
+    let is_named = |byte: u8| byte.is_ascii_alphanumeric() || b"/_+-".contains(&byte);
+    let is_known =
+        (1..=64).contains(&name.len()) && name.bytes().all(is_named) && TimeZone::get(name).is_ok();
+    if is_known { name } else { "" }
 }
 
 /// Whether someone typed the command that sums up a chat.

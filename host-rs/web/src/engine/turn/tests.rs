@@ -108,6 +108,7 @@ struct Place {
     stop: watch::Sender<bool>,
     /// The links that the last request left.
     links: Mutex<Option<String>>,
+    summary: Mutex<Option<Object>>,
 }
 
 fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
@@ -182,6 +183,7 @@ impl Place {
             inbox: Inbox::default(),
             stop: watch::Sender::new(false),
             links: Mutex::default(),
+            summary: Mutex::default(),
         }
     }
 
@@ -199,6 +201,7 @@ impl Place {
             summary: None,
             pictures: Arc::new([]),
             effort: String::new(),
+            timezone: String::new(),
             sees: false,
             window: None,
             resume: None,
@@ -247,6 +250,7 @@ impl Place {
             .await
             .unwrap();
         *self.links.lock().unwrap() = end.web_state;
+        *self.summary.lock().unwrap() = end.summary;
         (end.how, seen)
     }
 
@@ -1576,4 +1580,46 @@ say("finish", outcome="stopped", turn={"actions": "a" * 261000, "outside": "web"
     assert_eq!(memory["outside"], "web");
     let size = serde_json::to_string(&memory).unwrap().len();
     assert!(size <= 256 * 1024, "{size}");
+}
+
+#[tokio::test]
+async fn a_summary_is_kept_however_the_request_ends() {
+    let summed =
+        r#"{"summary": "They plan the harbour.", "summary_upto": 2, "summary_outside": true}"#;
+    let finish = |outcome: &str| {
+        format!(r#"say("finish", outcome="{outcome}", reply="At noon.", chat={{"data": SUMMED}})"#)
+    };
+    let shows = r#"say("event", event={"type": "context", "used": 1, "window": 9})"#;
+    let kept = r#"say("checkpoint", state={"chat": SUMMED})"#;
+    let silent = format!("{kept}\n{shows}\ntime.sleep(60)");
+    let gone = format!("{kept}\nsay(\"alive\")");
+    for (script, stops_at) in [
+        (finish("completed"), None),
+        (finish("failed"), None),
+        (
+            format!("{shows}\ntake()\n{}", finish("stopped")),
+            Some("context"),
+        ),
+        (silent, Some("context")), // it never answers the stop
+        (gone, None),
+    ] {
+        let script = script.replace("SUMMED", &summed.replace("true", "True"));
+        let place = Place::new(&python(&format!("\n{script}\n"))).await;
+        let exchange = |n: usize| chat::Exchange {
+            request: format!("Question {n}?"),
+            reply: "Yes.".to_owned(),
+            is_stopped: false,
+            memory: None,
+        };
+        let asked = TurnAsked {
+            history: (0..5).map(exchange).collect(),
+            summary: Some(json!({"summary": "They met.", "folded": 1})),
+            ..place.asked()
+        };
+        place.ends(asked, stops_at).await;
+        let summary = place.summary.lock().unwrap().take().expect(&script);
+        assert_eq!(summary["summary"], "They plan the harbour.", "{script}");
+        // One was covered before, and the engine counts from there.
+        assert_eq!(summary["folded"], 3, "{script}");
+    }
 }

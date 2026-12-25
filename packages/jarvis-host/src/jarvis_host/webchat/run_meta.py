@@ -99,6 +99,8 @@ def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | Non
         "request": request,
         "checkpoint": checked,
         "images": checked_images,
+        # `jarvis-web` takes only the name of a zone from a page.
+        **({"timezone": raw["timezone"]} if isinstance(raw.get("timezone"), str) else {}),
         **({"reconcile": True} if reconcile else {}),
     }
 

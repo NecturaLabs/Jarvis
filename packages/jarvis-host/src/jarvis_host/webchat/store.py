@@ -410,6 +410,12 @@ class Chats(_ChatDatabase):
                 return clean_summary(cleaned)
             return cleaned
 
+    def keep_summary(self, key: str, summary: dict[str, Any] | None) -> None:
+        """Save the summary that a request made of the chat, when nothing else of it is kept."""
+        if summary is not None:
+            with self._open() as db:
+                _save_summary(db, key, 2**63 - 1, summary)
+
     def add(  # ruff: ignore[too-many-parameters] - one turn and where its transcript is
         self,
         key: str,

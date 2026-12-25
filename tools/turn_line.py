@@ -46,14 +46,19 @@ def problem(path: Path) -> str:
     return hostprogram.problem(path, NAME, PROTOCOL)
 
 
-def tools_command(toolbox: object, profile: Path, workspace: Path) -> list[str]:
+def tools_command(
+    toolbox: object, profile: Path, workspace: Path, asked_of: Path | None = None
+) -> list[str]:
     """Return the command that starts a request's tools in their sandbox, without its scope.
 
-    `toolbox` says what the sandbox gets, as `turn_front.toolbox` does.
+    `toolbox` says what the sandbox gets, as `turn_front.toolbox` does. `asked_of` is the program
+    that says it, when it is another than `program()`.
     """
     asked = {"toolbox": toolbox, "profile": str(profile), "workspace": str(workspace)}
     line = json.dumps(asked) + "\n"
-    done = subprocess.run([program()], input=line, stdout=subprocess.PIPE, text=True, check=True)
+    done = subprocess.run(
+        [asked_of or program()], input=line, stdout=subprocess.PIPE, text=True, check=True
+    )
     return json.loads(done.stdout)["command"]
 
 

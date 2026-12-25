@@ -25,7 +25,10 @@ use std::{
 };
 
 use jarvis_agent::{notes, setup::classes, webprompt};
-use jarvis_operations::{Ask, Front, Operation, offered, web::catalogue};
+use jarvis_operations::{
+    Ask, Front, Operation, offered,
+    web::{catalogue, of_engine},
+};
 use jarvis_program::log;
 use jarvis_services::{Mode, Place, Strata};
 use jarvis_settings::folders::Folders;
@@ -46,8 +49,6 @@ const WORKSPACE: &str = "/workspace";
 const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
 /// The reader of pages.
 const READER: [&str; 5] = [PYTHON, "-P", "-s", "-m", "jarvis_host.reader"];
-/// The engine's tools that do what a guide asks of these.
-const GUIDED: [&str; 2] = ["read_file", "write_file"];
 
 /// What a request's tools are run with.
 struct Profile {
@@ -82,9 +83,7 @@ impl Profile {
 
     /// What the server gives the engine: the instructions and the tools.
     fn described(&self, first: &First) -> Option<Value> {
-        let classes = &self.values["boundaries"]["classes"];
-        let elsewhere = GUIDED.into_iter().filter(|tool| classes[*tool] != "deny");
-        let elsewhere: Vec<_> = elsewhere.collect();
+        let elsewhere = of_engine(&self.tools);
         // The engine has file tools of its own, with other names and arguments.
         let files = |tool: &&Operation| !FILE_TOOLS.contains(&&*tool.name);
         let told: Vec<_> = self.tools.iter().filter(files).cloned().collect();

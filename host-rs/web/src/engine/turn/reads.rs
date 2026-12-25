@@ -29,6 +29,7 @@ use super::{
         filter::{Refusal, is_nothing},
         lines::{self, Line},
         model::completion,
+        told,
         tools::{NoTools, Said},
         transcript,
     },
@@ -88,8 +89,6 @@ const MOST_SMALL: u64 = 1 << 20;
 const MOST_CALLS: u64 = 1_000_000;
 /// Those it may make beyond twice its budget, which it keeps itself.
 const MARGIN: u64 = 100;
-/// The tools that look at what was made.
-const LOOKS: [&str; 4] = jarvis_contracts::CHOICES.at("web_checks").list();
 /// The tools whose work leaves nothing behind that a note would tell of.
 const TRANSIENT: [&str; 5] = jarvis_contracts::CHOICES.at("web_transient").list();
 /// What Jarvis says itself of a call.
@@ -171,6 +170,16 @@ pub struct Finished {
     is_staged: bool,
 }
 
+/// What is left of a request.
+pub struct Over {
+    /// Where it is recorded.
+    pub kept: Kept,
+    /// What the chat keeps of one without a reply.
+    pub memory: Option<Object>,
+    pub summary: Option<Object>,
+    pub links: Links,
+}
+
 fn incomplete() -> String {
     format!("\n\n{INCOMPLETE}")
 }
@@ -186,7 +195,9 @@ pub struct Reads {
     /// The words that were added since it began, and how many of them it took.
     added: Vec<String>,
     taken: usize,
+    /// The chat as the engine was given it, and how many exchanges before it a summary covers.
     chat: Object,
+    folded: u64,
     /// Whether the engine said how the request ended.
     is_over: bool,
     /// The request was stopped: nothing begins any more.
@@ -217,6 +228,8 @@ pub struct Reads {
     context: Option<(Object, bool)>,
     checkpoint: Object,
     memory: Option<Object>,
+    /// The summary of the chat that the request made.
+    summary: Option<Object>,
     /// How many tokens the model server counts for each one that the engine estimates.
     pub ratio: Option<f64>,
 }
@@ -256,6 +269,7 @@ impl Reads {
             added: Vec::new(),
             taken: 0,
             chat: Object::new(),
+            folded: 0,
             is_over: false,
             is_stopping: false,
             stop,
@@ -275,6 +289,7 @@ impl Reads {
             context: None,
             checkpoint,
             memory: None,
+            summary: None,
             ratio: None,
         };
         // The texts stand in their order. Of the web's text that is not among them nobody knows when it came.
@@ -307,15 +322,41 @@ impl Reads {
         self.is_over
     }
 
-    /// What is left of it: where it is recorded, what the chat keeps of one without a reply, and the
-    /// links of the chat.
-    pub fn over(self) -> (Kept, Option<Object>, Links) {
-        (self.kept, self.memory, self.links)
+    pub fn over(self) -> Over {
+        let summary = if self.is_over {
+            self.summary
+        } else {
+            // The engine had no time to tell. A checkpoint does not hold the tasks and files.
+            let mut chat = self.checkpoint["state"]["chat"].clone();
+            for name in ["plan", "touched"] {
+                if let (Some(chat), Some(kept)) = (chat.as_object_mut(), self.chat.get(name)) {
+                    chat.insert(name.to_owned(), kept.clone());
+                }
+            }
+            self.summed(&json!({"data": chat}))
+        };
+        Over {
+            kept: self.kept,
+            memory: self.memory,
+            summary,
+            links: self.links,
+        }
     }
 
-    /// Notes what the chat before it brought, and that this engine answers it.
-    pub async fn begin(&mut self, chat: &Object) -> Result<(), Ends> {
+    /// The summary in the engine's `chat`, if the request made one. The engine counts the exchanges it was
+    /// given, the chat all it has.
+    fn summed(&self, chat: &Value) -> Option<Object> {
+        let mut summary = chat::kept_summary(chat, &self.chat)?;
+        let covered = summary.get("folded").and_then(Value::as_u64)?;
+        summary.insert("folded".to_owned(), (self.folded + covered).into());
+        chat::clean_summary(&summary.into())
+    }
+
+    /// Notes what the chat before it brought, and that this engine answers it. The summary of the chat
+    /// covers `folded` exchanges.
+    pub async fn begin(&mut self, chat: &Object, folded: u64) -> Result<(), Ends> {
         self.chat = chat.clone();
+        self.folded = folded;
         for mark in chat::marks(chat) {
             self.outside.marked(mark);
         }
@@ -817,13 +858,6 @@ impl Reads {
         failed.all(|(name, target)| is_misplaced(&name, &target) || (has_site && name == SITES))
     }
 
-    /// Notes which tools the engine was offered, for the notes over the reply.
-    pub fn offered(&mut self) {
-        let acting = self.beside.tools.acting();
-        let acting = acting.filter(|name| !TRANSIENT.contains(&&***name));
-        self.made.receipts.acts(acting.cloned());
-    }
-
     /// Ends what still runs for the request, once its engine has ended.
     pub async fn close(&mut self) {
         self.videos.end().await;
@@ -837,8 +871,8 @@ impl Reads {
     async fn finish(&mut self, finish: lines::Finish) -> Result<Finished, Ends> {
         self.is_over = true;
         self.ratio = finish.chat["meta"]["token_ratio"].as_f64();
+        self.summary = self.summed(&finish.chat);
         let changed = finish.proof.get("changed"); // Before a restart, too.
-        self.made.receipts.wrote |= changed.is_some_and(|it| !is_nothing(it));
         let memory = self.remembered(&finish.turn);
         let is_stopped = finish.outcome == "stopped" || finish.code == "revoked";
         let memory = if is_stopped || ["invalid_start", "ended"].contains(&&*finish.code) {
@@ -876,8 +910,6 @@ impl Reads {
             replied: Replied {
                 text,
                 memory,
-                summary: chat::kept_summary(&finish.chat, &self.chat)
-                    .and_then(|summary| chat::clean_summary(&summary.into())),
                 stats,
                 site_change: None,
             },
@@ -889,8 +921,7 @@ impl Reads {
         })
     }
 
-    /// Asks the tools how their work went, unless there was none that has an outcome. Whether they are
-    /// to say it.
+    /// Asks the tools what becomes of a site, if there is one. Whether they are to say it.
     pub async fn asks_the_tools(&mut self, finished: &mut Finished) -> bool {
         let Finished {
             replied,
@@ -900,11 +931,7 @@ impl Reads {
         if *is_staged && !*site {
             replied.text.push_str(&incomplete()); // Nobody can say that the site is done.
         }
-        let asked = &self.beside.asked;
-        let has_worked = asked
-            .iter()
-            .any(|name| super::super::told::WRITERS.contains(&&**name) || LOOKS.contains(&&**name));
-        if !*site && !has_worked {
+        if !*site {
             return false;
         }
         let asks = self.beside.tools.finish(&replied.text, self.is_done, *site);
@@ -924,8 +951,7 @@ impl Reads {
         }
     }
 
-    /// The end of a request, with what the user is told of the work over its reply. `said` is the word
-    /// of the tools on theirs.
+    /// The end of a request. `said` is the word of the tools on theirs.
     pub async fn replied(&self, finished: Finished, said: Option<Object>) -> Result<Replied, Ends> {
         let mut replied = finished.replied;
         let said = said.unwrap_or_default();
@@ -934,16 +960,8 @@ impl Reads {
                 .as_str()
                 .map_or_else(|| reply.to_string(), str::to_owned);
         }
-        let notes = said.get("notes").and_then(Value::as_array);
-        let notes = notes.into_iter().flatten().map(|note| {
-            note.as_str()
-                .map_or_else(|| note.to_string(), str::to_owned)
-        });
-        let is_checked = said.get("checked") == Some(&true.into());
-        let shown = &self.events.shown;
-        let notes: Vec<_> = notes.collect();
-        let receipts = &self.made.receipts;
-        let text = receipts.told(shown, &replied.text, &notes, is_checked);
+        let is_unsure = self.made.is_unsure || self.beside.is_unsure;
+        let text = told::told(&self.events.shown, &replied.text, is_unsure);
         replied.text = text.map_err(|error| super::workspace(&error))?;
         let change = said.get("site_change").and_then(Value::as_object);
         let change = change.filter(|change| !change.is_empty());

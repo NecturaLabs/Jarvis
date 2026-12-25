@@ -69,7 +69,7 @@ def test_a_file_is_saved_and_counts_as_a_change(sites: Asks) -> None:
     )  # fmt: skip
     assert told.files == {"table.csv": b"noon,high\n"}
     assert SAID["saved"].format(size=10, path="table.csv") in told.heard
-    assert told.ended.startswith("**Verification** Changes saved.")
+    assert told.ended == "Saved."
     assert told.actions == 1
     (row,) = [row for row in told.audit if row["event"] == "tool_call"]
     assert row["op"] == TOOL
@@ -161,7 +161,7 @@ def test_a_refused_download_is_told_over_the_reply(sites: Asks) -> None:
         fetches("../table.csv"), said("Look at the steps."),
         words=WORDS, scope=allows("CHANGE"), turn=owner(),
     )  # fmt: skip
-    assert told.ended.startswith("**Verification**")
+    assert told.ended == "Look at the steps."
 
 
 def test_a_site_leaves_room_for_a_file_beside_it(sites: Asks) -> None:

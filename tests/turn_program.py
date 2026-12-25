@@ -144,7 +144,7 @@ class _Ask:
         if isinstance(INSTEAD.tools, list):
             return INSTEAD.tools
         toolbox = turn_front.toolbox(self.setup.agent_browser, WEB)
-        real = tools_command(toolbox, self.profile, self.workspace)
+        real = tools_command(toolbox, self.profile, self.workspace, PROGRAM)
         return real if INSTEAD.tools is None else INSTEAD.tools(real)
 
     def server(self, address: str) -> dict[str, object]:

@@ -354,6 +354,15 @@ impl<H: Host> Runtime<H> {
                 .push(json!({"role":"user","content":note}));
         }
         self.checkpoint(progress);
+        let schemas = self.offered(&progress.state);
+        let Progress {
+            state, messages, ..
+        } = &mut *progress;
+        if state.window.crowded(self, messages, &schemas) {
+            state.window.history_tried = true;
+            self.compact_earlier(cancel, ui)?;
+            self.checkpoint(progress); // A stop from now on does not lose the summary.
+        }
         progress.step += 1;
         let Progress {
             state,
@@ -373,11 +382,6 @@ impl<H: Host> Runtime<H> {
             interrupted,
             ..
         } = &mut *progress;
-        let schemas = self.offered(state);
-        if state.window.crowded(self, messages, &schemas) {
-            state.window.history_tried = true;
-            self.compact_earlier(cancel, ui)?;
-        }
         let rehydration = state.rehydration(self.host.conversation());
         let through = state.window.through;
         // What is written of a long answer is never lost, whatever keeps the rest of it away.

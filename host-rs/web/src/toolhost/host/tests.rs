@@ -1070,6 +1070,36 @@ fn a_guide_is_named_where_its_tools_are_even_those_of_the_engine() {
 }
 
 #[test]
+fn the_engines_file_tools_are_explained_by_their_names() {
+    let find = "use list_files for a project you do not know, or search_files for the symptom";
+    let read = "Search first and read around the match";
+    let edit = "Edit with mode=edit";
+    for is_owner in [true, false] {
+        for (denied, explained) in [
+            ("", [true, true, true]),
+            ("write_file", [true, true, false]),
+            ("search_files", [false, false, true]),
+        ] {
+            let settings = match denied {
+                "" => String::new(),
+                _ => format!("[boundaries.classes]\n{denied} = \"deny\"\n"),
+            };
+            let first = json!({"web_owner": is_owner});
+            let (said, _) = Account::new(&settings).described(first);
+            let prompt = text(&said, "prompt");
+            let is_there = [find, read, edit].map(|line| prompt.contains(line));
+            assert_eq!(is_there, explained, "{denied} {is_owner}");
+            let has_edits =
+                prompt.contains("Read what you change before you edit it. Use relative paths");
+            assert_eq!(has_edits, denied != "write_file");
+            for other in ["as_read", "list_dir", "mode inventory", "[["] {
+                assert!(!prompt.contains(other), "{other}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_preview_is_named_only_where_there_is_one() {
     for (settings, is_there) in [
         ("", true),

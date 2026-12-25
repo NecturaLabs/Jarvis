@@ -74,6 +74,9 @@ pub struct Asked {
     summary: Option<Value>,
     pictures: Vec<Sent>,
     effort: String,
+    /// Where the user is, or "" for where this computer is.
+    #[serde(default)]
+    timezone: String,
     sees: bool,
     window: Option<u64>,
     resume: Option<Object>,
@@ -207,11 +210,12 @@ impl Programs for Here {
     fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts {
         let (tools, engine) = (self.tools.clone(), self.engine.as_ref().ok().cloned());
         let (profile, workspace) = (asked.profile.clone(), asked.workspace.clone());
+        let timezone = asked.timezone.clone();
         let command = move || match (&*tools, engine) {
             (Tooling::Command(command), _) => Ok(parts(command.clone())),
             (Tooling::Toolbox(tools), Some(engine)) => {
                 let Lent { computer, view, .. } = &*engine.lent;
-                let mut command = tools.command(&profile, &workspace, computer, view)?;
+                let mut command = tools.command(&profile, &workspace, &timezone, computer, view)?;
                 engine.of.scopes(&mut command);
                 Ok(command)
             }
@@ -275,6 +279,7 @@ impl Asked {
             summary: self.summary,
             pictures: pictures.collect::<anyhow::Result<_>>()?,
             effort: self.effort,
+            timezone: self.timezone,
             sees: self.sees,
             window: self.window,
             resume: self.resume,
@@ -614,7 +619,6 @@ fn ended(end: TurnEnd) -> Value {
             "end": "reply",
             "text": reply.text,
             "memory": reply.memory,
-            "summary": reply.summary,
             "stats": reply.stats,
             "site_change": reply.site_change,
         }),
@@ -625,6 +629,7 @@ fn ended(end: TurnEnd) -> Value {
         }
     };
     said["web_state"] = end.web_state.into();
+    said["summary"] = end.summary.into();
     said
 }
 

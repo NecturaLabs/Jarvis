@@ -129,6 +129,7 @@ class FrontTurn:
                 for one in pictures
             ],
             "effort": more["effort"],
+            "timezone": web_turn.timezone,
             "sees": more["vision"],
             "window": more["window"],
             "resume": more["resume"],

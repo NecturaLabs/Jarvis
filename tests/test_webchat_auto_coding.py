@@ -2265,7 +2265,7 @@ def test_web_prompt_explains_when_to_read_together_and_when_to_skip() -> None:
         "The filter compares the wrong values.",
     ],
 )
-def test_file_inspection_reports_missing_edits_independently_of_model_wording(
+def test_a_reply_after_a_file_was_only_read_is_the_models_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str
 ) -> None:
     _workspace(monkeypatch, tmp_path)
@@ -2274,13 +2274,12 @@ def test_file_inspection_reports_missing_edits_independently_of_model_wording(
     calls: list[dict[str, Any]] = []
     model = _model(calls, ("read_file", {"path": "main.jsx"}), final=report)
     reply = answer(model, [], "Repair the filter.", lambda _: None)
-    assert reply.startswith("**Verification** No file edits were recorded for this request.")
-    assert report in reply
+    assert reply == report
     assert len(calls) == 2
     assert target.read_text() == "const match = false;"
 
 
-def test_read_only_receipt_never_overrides_saved_edits_or_spills_into_the_next_turn(
+def test_a_note_of_an_older_reply_that_the_model_repeats_is_taken_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
@@ -2293,8 +2292,7 @@ def test_read_only_receipt_never_overrides_saved_edits_or_spills_into_the_next_t
     )
     reply = answer(model, [], "Change A to B in file.", lambda _: None)
     assert target.read_text() == "B\nkept\n"
-    assert "Changes saved" in reply
-    assert "No file edits" not in reply
+    assert "Verification" not in reply
     echoed = "**Verification** No file edits were recorded for this request.\n\nHello."
     reply = answer(_model([], final=echoed), [], "Greet me.", lambda _: None)
     assert reply == "Hello."

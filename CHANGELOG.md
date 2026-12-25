@@ -333,6 +333,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web no longer puts a line marked Verification over a reply. What failed is in Steps, and Jarvis says it in the
+  reply itself. Only that nobody knows how the last action ended is still added.
+- Jarvis Web goes by your own time zone for the day, the time and the clock of its tools. The page tells it with each
+  message.
 - The web chat no longer has the button **Jump to start of reply**.
 - The guard hook for coding agents no longer refuses `setup`, `start`, `stop` and `restart` of
   `jarvisctl` and `jarvis`.
@@ -1589,6 +1593,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web summarized a long chat again and again. A summary was lost when its request was stopped or failed, and
+  the second summary of a chat was often not kept.
+- Jarvis Web was told nothing of its file tools, because their lines in its instructions named other tools.
 - A command in the terminal client is over when it is, whatever it started and left running. On Windows Jarvis waited up to
   three minutes for one that had already failed.
 - On Windows, commands with PowerShell cmdlets run in PowerShell instead of failing in `cmd.exe`, and Jarvis knows

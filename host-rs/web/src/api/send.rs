@@ -18,7 +18,7 @@ use super::{
     places::{Kind, Place},
 };
 use crate::{
-    runs::{Manner, NotStarted, Page, Refused, Send, new_id},
+    runs::{Manner, NotStarted, Page, Refused, Send, known_zone, new_id},
     store::access::Identity,
     told,
     words::strip,
@@ -82,6 +82,8 @@ pub(super) struct Wish {
     speak: bool,
     opus: bool,
     effort: String,
+    /// Where the user is, or "" for where this computer is.
+    timezone: String,
 }
 
 /// Reads a message, or says what is wrong with it. `sees` says whether the model takes pictures.
@@ -136,7 +138,14 @@ pub(super) fn wish(
         speak,
         opus,
         effort: effort.to_owned(),
+        timezone: zone(body.get("timezone")),
     }))
+}
+
+/// The time zone that a page names, or "" for one that is in no zone database.
+pub(super) fn zone(named: Option<&Value>) -> String {
+    let named = named.and_then(Value::as_str).unwrap_or_default();
+    known_zone(named).to_owned()
 }
 
 /// One event as a page gets it.
@@ -213,6 +222,7 @@ impl Api {
             speak: wish.speak,
             opus: wish.opus,
             effort: wish.effort,
+            timezone: wish.timezone,
             web_owner: user.owner,
             queued: None,
         }));
@@ -418,6 +428,23 @@ mod tests {
             "chat": null, "clip": null,
         });
         assert_eq!(said(all), "Rain?|true|true|low");
+    }
+
+    #[test]
+    fn only_a_place_of_the_zone_database_is_taken_from_a_page() {
+        for (named, taken) in [
+            (json!("Europe/Paris"), "Europe/Paris"),
+            (json!("UTC"), "UTC"),
+            (json!("Mars/Olympus"), ""),
+            (json!("../../etc/passwd"), ""),
+            (json!("/etc/localtime"), ""),
+            (json!("Europe/Paris\nTZ=x"), ""),
+            (json!("x".repeat(65)), ""),
+            (json!(7), ""),
+        ] {
+            assert_eq!(zone(Some(&named)), taken, "{named}");
+        }
+        assert_eq!(zone(None), ""); // an older page
     }
 
     #[test]

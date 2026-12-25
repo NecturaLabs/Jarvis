@@ -87,7 +87,7 @@ for line in sys.stdin:
         say({"ready": {"prompt": "You are Jarvis.", "tools": tools, "described": {}}})
     elif "finish" in message:
         change = {"site_change": {"action": "build"}} if message["site"] else {}
-        said = {"reply": message["finish"], "notes": ["Seen."], "checked": True}
+        said = {"reply": message["finish"] + " Online."}
         say({"finished": {**said, **change}})
     elif call := message.get("call"):
         if call["args"].get("die"):
@@ -1093,10 +1093,10 @@ def test_added_words_reach_the_engine_and_the_tools(line: Line) -> None:
     assert taken == [1]
 
 
-def test_a_site_and_the_notes_come_from_the_tools(line: Line) -> None:
+def test_a_site_and_what_is_said_of_it_come_from_the_tools(line: Line) -> None:
     built = {**DONE, "proof": {"changed": ["index.html"], "built": True}}
     reply = line.ask(built)
-    assert reply == "**Verification** Seen.\n\nAt noon."
+    assert reply == "At noon. Online."
     assert line.turn.site_change == {"action": "build"}
 
 
@@ -1188,7 +1188,7 @@ def test_a_checkpoint_that_does_not_say_what_stood_beside_goes_on(
     assert [part["text"] for part in start["parts"]] == ["When is high water?"]
 
 
-def test_a_failed_command_and_a_staged_site_are_told_after_a_restart(line: Line) -> None:
+def test_a_staged_site_is_known_after_a_restart(line: Line) -> None:
     model = ListModel([called("run_command", "c1", command="make"), called("site_manage", "c2")])
     ended = {"type": "result", "id": "c1", "outcome": "failed", "text": "no", "exit_code": 2}
     line.ask(
@@ -1204,8 +1204,8 @@ def test_a_failed_command_and_a_staged_site_are_told_after_a_restart(line: Line)
     )
     kept = clean_checkpoint(json.loads(json.dumps(line.saved[-1])))
     assert kept is not None
-    reply = line.ask(DONE, resume=kept)
-    assert "Exit status 2." in reply
+    # Of the command that failed only the reply itself speaks.
+    assert line.ask(DONE, resume=kept) == "At noon. Online."
     assert line.turn.site_change == {"action": "build"}
 
 

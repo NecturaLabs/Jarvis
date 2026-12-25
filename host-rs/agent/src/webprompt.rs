@@ -134,7 +134,8 @@ impl Asks<'_> {
         let style = for_user(&format!("{TYPES}{}", told("chat-web")));
         let coding = for_user(told("coding-web"));
         let all = format!("{core}\n{audience}\n\n{style}{coding}");
-        let mut all = template(&offered_lines(&all, &offered), &with);
+        let every: BTreeSet<_> = offered.iter().chain(self.elsewhere).copied().collect();
+        let mut all = template(&offered_lines(&all, &every), &with);
         let place = [("where", &*SAID.profile["web"]), ("mode", "")];
         all.push_str(&fill(&SAID.profile["said"], &place));
         let addendum = strip(text(of("persona"), "addendum"));

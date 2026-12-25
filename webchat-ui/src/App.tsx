@@ -86,6 +86,7 @@ import {
 } from "@/lib/preferences";
 import { accountPrefs, changedPrefs, noteChange, readNote, sendUnsaved, writeNote } from "@/lib/preferenceSync";
 import { TimeFormatContext, messageSentAt } from "@/lib/sentTime";
+import { timeZone } from "@/lib/timeZone";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
 import { draftRestorable, keepDraft, takeDraft, withDeadline } from "@/lib/updateDraft";
 import { Dictation } from "@/lib/dictation";
@@ -2431,6 +2432,7 @@ export function App() {
         message: text,
         ...(at !== undefined ? { at } : {}),
         effort,
+        timezone: timeZone(),
         ...(speak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
       });
       const added = addAnswer(await res.json());
@@ -3016,6 +3018,7 @@ export function App() {
             announce: true,
             clip: sentClip,
             effort,
+            timezone: timeZone(),
             ...(wantStreamSpeak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
             ...(imageIds.length ? { images: imageIds } : {}),
           }, driver.abort.signal);

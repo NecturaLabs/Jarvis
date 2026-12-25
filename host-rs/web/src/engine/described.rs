@@ -73,7 +73,11 @@ impl Described {
     /// these from then on, and no other.
     pub async fn of(&self, tools: &mut Tools, profile: &Path) -> anyhow::Result<Arc<Object>> {
         let (setup, folder) = (tools.setup().clone(), profile.to_owned());
-        let today = TimeZone::system().to_datetime(Timestamp::now()).date();
+        // The user's own day, where the page said where that is.
+        let zone = setup.get("timezone").and_then(Value::as_str);
+        let zone = zone.and_then(|zone| TimeZone::get(zone).ok());
+        let zone = zone.unwrap_or_else(TimeZone::system);
+        let today = zone.to_datetime(Timestamp::now()).date();
         let mark = spawn_blocking(move || mark(&folder, &setup, today)).await??;
         let said = if let Some(said) = self.find(&mark) {
             said

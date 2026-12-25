@@ -99,6 +99,13 @@ pub fn catalogue(tools: &[Operation]) -> Value {
     })
 }
 
+/// The engine's own tools that stand in the place of `tools`, by its names.
+pub fn of_engine(tools: &[Operation]) -> Vec<&'static str> {
+    let calls = INDEX.web.engine_calls.iter();
+    let calls = calls.filter(|(name, _)| tools.iter().any(|tool| tool.name == **name));
+    calls.filter_map(|(_, own)| own.as_str()).collect()
+}
+
 /// One tool under the name that the engine has for it.
 fn definition(tool: &Operation) -> Value {
     static OTHER_NAMES: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {

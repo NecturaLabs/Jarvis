@@ -1054,3 +1054,39 @@ fn a_look_up_whose_result_was_cut_may_be_made_once_more() {
     let first = ran.iter().filter(|args| args["path"] == "0.md");
     assert_eq!(first.count(), 2);
 }
+
+#[test]
+fn a_summary_made_between_two_steps_is_in_a_checkpoint_before_the_model_is_asked() {
+    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
+    let (mut rt, world) = with_checkpoints(vec![read(1), read(2), say("Done.")]);
+    rt.context = 32768;
+    rt.host.notes = Some(say("## Requests\nRead the tides.\n## Files\n- Read some."));
+    for n in 0..4 {
+        let reply = format!("Reply {n}. {}", "tide ".repeat(2200));
+        rt.host.conv.append("Tell me", &reply, vec![], "", "", 0.);
+    }
+    rt.host.runs =
+        Box::new(|_, _, args| json!({"ok":true,"text":format!("{args} high water ").repeat(900)}));
+    let go = AtomicBool::new(false);
+    rt.turn("Go on", &go, &mut person(|_| "once")).unwrap();
+    let kept = world.kept.borrow();
+    let summed = |state: &Value| {
+        state["chat"]["summary"]
+            .as_str()
+            .is_some_and(|it| !it.is_empty())
+    };
+    let first = kept
+        .iter()
+        .find(|(_, _, state)| summed(state))
+        .expect("a summary");
+    // The model had one answer by then, and the step that needed the room was not asked yet.
+    assert_eq!(
+        (first.0, first.1),
+        (1, 1),
+        "{:?}",
+        kept.iter()
+            .map(|it| (it.0, it.1, summed(&it.2)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(first.2["progress"]["step"], 1);
+}

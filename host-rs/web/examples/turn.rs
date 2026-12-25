@@ -102,7 +102,7 @@ impl ToolsOf {
         let view = engine::usrview::View::default();
         let whole = self
             .toolbox
-            .command(&self.profile, &self.workspace, &computer, &view)?;
+            .command(&self.profile, &self.workspace, "", &computer, &view)?;
         let words = whole.iter().map(|word| word.to_string_lossy().into_owned());
         let after = words.skip_while(|word| word != "--").skip(1);
         Ok(after.collect())

@@ -251,11 +251,6 @@ impl Tools {
         self.acting.contains(name)
     }
 
-    /// The names of those that do.
-    pub fn acting(&self) -> impl Iterator<Item = &String> {
-        self.acting.iter()
-    }
-
     #[cfg(test)]
     pub fn is_running(&self) -> bool {
         self.host.is_some()

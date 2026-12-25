@@ -211,6 +211,8 @@ pub struct Start<'a> {
     pub beside: Vec<String>,
     pub pictures: &'a [Picture],
     pub effort: String,
+    /// Where the user is, or "" for where this computer is.
+    pub timezone: &'a str,
     pub window: u64,
     pub sees: bool,
     pub shell_s: u64,
@@ -257,7 +259,7 @@ impl Start<'_> {
             },
             "limits": limits(budgets, self.shell_s),
             "chat": {"data": self.chat, "meta": Value::from_iter(meta)},
-            "timezone": timezone(),
+            "timezone": if self.timezone.is_empty() { timezone() } else { self.timezone.to_owned() },
             "shut": self.shut,
             "tools": tools(said),
             "instructions": {"system": prompt},

@@ -280,6 +280,7 @@ class ChatService:
                 return None
             reply = self._finish_reply(reply, stream_speaker)
             if reply is None:
+                chats.keep_summary(key, web_turn.summary)
                 return None
             extra: dict[str, object] = {"site": web_turn.site} if web_turn.site else {}
             if steered:
@@ -366,8 +367,10 @@ class ChatService:
             prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
             checkpoint=resume.checkpoint if resume is not None else None,
         )
-        if resume and ticket and (job := self._runs.get(ticket.profile)) is not None:
-            job.run.restore_turn(turn)
+        if ticket and (job := self._runs.get(ticket.profile)) is not None:
+            turn.timezone = str(job.meta.get("timezone", ""))
+            if resume:
+                job.run.restore_turn(turn)
         return turn
 
     def _make_speaker(

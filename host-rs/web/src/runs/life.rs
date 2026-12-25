@@ -85,6 +85,8 @@ pub struct Send {
     pub speak: bool,
     pub opus: bool,
     pub effort: String,
+    /// Where the user is, or "" for where this computer is.
+    pub timezone: String,
     pub web_owner: bool,
     /// What it was in the queue.
     pub queued: Option<Queued>,
@@ -468,6 +470,7 @@ impl Life {
             display,
             prompt,
             effort: send.effort.clone(),
+            timezone: send.timezone.clone(),
             web_owner: send.web_owner,
             session,
             title,
@@ -719,6 +722,7 @@ impl Life {
             speak: send.speak,
             opus: send.opus,
             effort: meta.effort.clone(),
+            timezone: meta.timezone.clone(),
             web_owner: meta.web_owner,
             session: run.session.clone(),
             ..Queued::new(text).unwrap_or_default()
@@ -797,6 +801,7 @@ impl Life {
                     speak: item.speak,
                     opus: item.opus,
                     effort: item.effort.clone(),
+                    timezone: item.timezone.clone(),
                     web_owner: item.web_owner,
                     queued: Some(item.clone()),
                     ..Send::default()

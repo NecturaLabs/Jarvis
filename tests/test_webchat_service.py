@@ -35,6 +35,7 @@ from web_site import (
 )
 
 from jarvis.config import Config, ModelConfig
+from jarvis.jsonutil import obj
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.pictures import Picture
@@ -45,13 +46,14 @@ from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.images import ImageUploadError, sweep, take_pictures, uploads_folder
 from jarvis_host.webchat.runs import state_folder, transcript_folder
 from jarvis_host.webchat.speech import Speech, StreamSpeaker, speech_folder, wav_bytes
+from jarvis_host.webchat.stopped_turns import Kept, keep
 from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from jarvis_host.webchat.engine import EngineSandbox
-    from jarvis_host.webchat.web_state import WebTurn
 
 
 def _model(states: list[str] | None = None) -> StrataModel:
@@ -2784,3 +2786,22 @@ def test_reply_measurements_are_private_to_the_turn_and_removed_on_delete(tmp_pa
         server.server_close()
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert not db.execute("SELECT * FROM turn_completion").fetchall()
+
+
+def test_a_summary_stays_when_its_request_is_stopped_before_any_word(tmp_path: Path) -> None:
+    """The next request does not make it again."""
+    chats = Chats(tmp_path / "chat.sqlite3")
+    key = "a" * 32
+    for number in range(6):
+        chats.add(key, "Tides", f"Question {number}?", "Yes.", number + 1)
+    turn = WebTurn(summary={"summary": "They met.", "folded": 2})
+    kept = Kept(chats, key, "Tides", "And now?", turn, "", "high", 0)
+    assert not keep(kept, replaced=False)
+    assert obj(chats.memory_summary(key))["folded"] == 2
+    # Saved with a turn, a later one covers more.
+    turn.summary, turn.partial = {"summary": "They sailed.", "folded": 5}, "So far."
+    assert keep(kept, replaced=False)
+    summary = obj(chats.memory_summary(key))
+    assert (summary["summary"], summary["folded"]) == ("They sailed.", 5)
+    chats.keep_summary("b" * 32, turn.summary)  # of a chat that is not there
+    assert chats.memory_summary("b" * 32) is None

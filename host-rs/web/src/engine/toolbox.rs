@@ -60,6 +60,7 @@ impl Toolbox {
         &self,
         profile: &Path,
         workspace: &Path,
+        timezone: &str,
         computer: &Computer,
         view: &View,
     ) -> io::Result<Vec<OsString>> {
@@ -131,6 +132,9 @@ impl Toolbox {
         ] {
             line.add(["--setenv", name, value]);
         }
+        if !timezone.is_empty() {
+            line.add(["--setenv", "TZ", timezone]); // Their day and time are the user's.
+        }
         line.add([&*program, "tools"]);
         Ok(line.0)
     }
@@ -172,7 +176,7 @@ mod tests {
             };
             let view = View::default();
             let toolbox = toolbox(case["all"] == true);
-            let command = toolbox.command(&profile, Path::new("/files"), &computer, &view)?;
+            let command = toolbox.command(&profile, Path::new("/files"), "", &computer, &view)?;
             let here = text(place.path().as_os_str());
             let command: Vec<_> = command
                 .iter()
@@ -180,6 +184,10 @@ mod tests {
                 .collect();
             assert_eq!(serde_json::json!(command), case["command"]);
             assert!(profile.join("state/jarvis/transcripts/pictures").is_dir());
+            let zone = "Asia/Tokyo";
+            let there = toolbox.command(&profile, Path::new("/files"), zone, &computer, &view)?;
+            let there: Vec<_> = there.iter().map(|it| text(it)).collect();
+            assert!(there.windows(3).any(|it| it == ["--setenv", "TZ", zone]));
         }
         Ok(())
     }
@@ -195,7 +203,7 @@ mod tests {
         };
         let view = View::default();
         let command = |toolbox: &Toolbox| {
-            toolbox.command(place.path(), Path::new("/files"), &computer, &view)
+            toolbox.command(place.path(), Path::new("/files"), "", &computer, &view)
         };
         let elsewhere = Toolbox {
             contracts: "/etc".into(),

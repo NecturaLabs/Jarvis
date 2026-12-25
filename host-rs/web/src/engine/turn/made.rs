@@ -7,10 +7,7 @@ use jarvis_program::pyjson::dumps;
 use jarvis_tools_web::service::json as read_json;
 use serde_json::{Map, Value, json};
 
-use super::super::{
-    lines::{category, exit_code},
-    told::Receipts,
-};
+use super::super::lines::category;
 
 type Object = Map<String, Value>;
 
@@ -40,7 +37,8 @@ pub struct Calls {
     from: HashMap<String, &'static str>,
     /// How many ended in each way.
     outcomes: BTreeMap<&'static str, u64>,
-    pub receipts: Receipts,
+    /// Nobody knows how the last action ended.
+    pub is_unsure: bool,
     /// Whether the change of a site was made ready.
     staged: Staged,
     /// Whether the last change of a site that was tried is ready.
@@ -129,8 +127,7 @@ impl Calls {
         self.running.retain(|(running, _)| running != key);
         let how = category(event);
         *self.outcomes.entry(how).or_default() += 1;
-        self.receipts
-            .ended(&made.name, &made.args, how, exit_code(event));
+        self.is_unsure = how == "uncertain";
         let does = made.args.get("action").and_then(Value::as_str);
         if made.name == SITES && !does.is_some_and(|does| LOOKS.contains(&does)) {
             self.is_site_ready = how == "ok";
@@ -166,13 +163,15 @@ impl Calls {
             Some((key.clone(), json!([name, dumps(&args.clone().into())])))
         });
         let open: Object = open.collect();
-        let kept = [
-            ("receipts", self.receipts.kept()),
-            ("read", json!(self.whole)),
-            ("open", open.into()),
+        let kept = [("read", json!(self.whole)), ("open", open.into())];
+        let set = [
+            ("staged", self.staged != Staged::No),
+            ("unsure", self.is_unsure),
         ];
-        let staged = (self.staged != Staged::No).then(|| ("staged", true.into()));
-        let kept = kept.into_iter().chain(staged);
+        let set = set.into_iter().filter(|(_, is_set)| *is_set);
+        let kept = kept
+            .into_iter()
+            .chain(set.map(|(name, _)| (name, true.into())));
         kept.map(|(name, value)| (name.to_owned(), value)).collect()
     }
 
@@ -187,7 +186,7 @@ impl Calls {
 
     /// Takes back what `kept` gave before a restart.
     pub fn restore(&mut self, kept: &Value) {
-        self.receipts.restore(&kept["receipts"]);
+        self.is_unsure |= kept["unsure"] == true;
         if kept["staged"] == true {
             self.staged = Staged::Lost;
         }

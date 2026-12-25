@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from turn_line import tools_command
-from turn_program import WEB, require_turn
+from turn_program import PROGRAM, WEB, require_turn
 
 from jarvis_host.webchat import sandbox, turn_front
 
@@ -22,7 +22,7 @@ def _runs(tmp_path: Path, program: Sequence[str]) -> str:
     profile, workspace = tmp_path / "profile", tmp_path / "workspace"
     for folder in (profile, workspace):
         folder.mkdir()
-    command = tools_command(turn_front.toolbox(None, WEB), profile, workspace)
+    command = tools_command(turn_front.toolbox(None, WEB), profile, workspace, PROGRAM)
     assert command[-2:] == ["/jarvis/bin/jarvis-web", "tools"]
     done = subprocess.run(
         [*command[:-2], *program], capture_output=True, text=True, timeout=60, check=False

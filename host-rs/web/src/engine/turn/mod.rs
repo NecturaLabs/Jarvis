@@ -128,6 +128,8 @@ pub struct TurnAsked {
     pub pictures: Arc<[Picture]>,
     /// The effort that was chosen, or "".
     pub effort: String,
+    /// Where the user is, or "" for where this computer is.
+    pub timezone: String,
     /// Whether the model sees pictures.
     pub sees: bool,
     /// The context that the model server serves.
@@ -160,7 +162,6 @@ pub struct TurnAsked {
 pub struct Replied {
     pub text: String,
     pub memory: Option<Object>,
-    pub summary: Option<Object>,
     pub stats: Object,
     /// What the user has yet to agree to of one of their sites.
     pub site_change: Option<Object>,
@@ -171,6 +172,8 @@ pub struct TurnEnd {
     pub how: How,
     /// What the chat's web tools found so far, to keep with it. None changes nothing.
     pub web_state: Option<String>,
+    /// The summary of the chat's oldest exchanges that the request made, however it ended.
+    pub summary: Option<Object>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -192,6 +195,7 @@ impl From<How> for TurnEnd {
         Self {
             how,
             web_state: None,
+            summary: None,
         }
     }
 }
@@ -427,6 +431,7 @@ pub async fn turn(
     TurnEnd {
         how,
         web_state: links.kept(&asked.words, has_reply),
+        summary: run.summary,
     }
 }
 
@@ -457,6 +462,7 @@ struct Run<'a> {
     limit: Duration,
     /// What the chat keeps of a request that gave no reply.
     memory: Option<Object>,
+    summary: Option<Object>,
     links: Option<Links>,
 }
 
@@ -478,6 +484,7 @@ impl<'a> Run<'a> {
             stop,
             limit: Duration::from_secs_f64(start::longest_s(&server.limits)),
             memory: None,
+            summary: None,
             links: None,
         }
     }
@@ -532,6 +539,7 @@ impl<'a> Run<'a> {
             "limits": {"chat": limits.chat, "coding": limits.coding, "shell_s": limits.shell_s},
             "window": window,
             "effort": asked.effort,
+            "timezone": asked.timezone,
             "run_id": asked.request,
             "session": asked.session,
             "began": began,
@@ -724,8 +732,10 @@ impl<'a> Run<'a> {
             let ratios = &self.server.ratios;
             ratios.keep(&asked.profile, &asked.session, ratio);
         }
-        let (reply, memory, links) = reads.over();
-        (self.memory, self.links) = (memory, Some(links));
+        let reply = reads.over();
+        (self.memory, self.summary) = (reply.memory, reply.summary);
+        self.links = Some(reply.links);
+        let reply = reply.kept;
         let replied = said?;
         reply.replied(&replied.text, began.elapsed()).await;
         Ok(replied)
@@ -741,14 +751,15 @@ impl<'a> Run<'a> {
         let (asked, server) = (self.asked, self.server);
         let budgets = start::Budgets::of(&server.limits);
         let folded = asked.summary.as_ref().and_then(|it| it["folded"].as_u64());
-        let folded = usize::try_from(folded.unwrap_or(0)).unwrap_or(usize::MAX);
-        let unfolded = asked.history.get(folded..).unwrap_or_default();
+        let folded = folded.unwrap_or(0);
+        let from = usize::try_from(folded).unwrap_or(usize::MAX);
+        let unfolded = asked.history.get(from..).unwrap_or_default();
         let chat =
             chat::data(unfolded, asked.summary.as_ref()).map_err(|error| workspace(&error))?;
         if asked.resume.is_none() {
             talk.reads.kept.asked(asked).await;
         }
-        talk.reads.begin(&chat).await?;
+        talk.reads.begin(&chat, folded).await?;
         let hello = json!({"type": "hello", "versions": [PROTOCOL], "log_level": server.log_level});
         talk.write(&hello).await;
         let tools = &mut talk.reads.beside.tools;
@@ -780,6 +791,7 @@ impl<'a> Run<'a> {
             },
             pictures: &asked.pictures,
             effort: start::starts_at(&asked.effort, !asked.pictures.is_empty()),
+            timezone: &asked.timezone,
             window,
             sees: asked.sees,
             shell_s: server.limits.shell_s,
@@ -790,7 +802,6 @@ impl<'a> Run<'a> {
         };
         let line = line.line(&budgets, &said);
         talk.write(&line).await;
-        talk.reads.offered();
         talk.until_reply().await
     }
 }

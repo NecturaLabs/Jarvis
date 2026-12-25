@@ -37,7 +37,6 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.videos import VideoHost
 
-SAVED = "**Verification** Changes saved. Behavior remains unverified.\n\n"
 CHAT, NEXT = "20261222-101500-aaaaaa", "20261222-101600-bbbbbb"
 
 
@@ -206,7 +205,7 @@ def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:
         ]
     )
     told = web.ask(model, "Move the ferry to ten and start a packing list.")
-    assert told.reply == f"{SAVED}The ferry now leaves at ten, and there is a list."
+    assert told.reply == "The ferry now leaves at ten, and there is a list."
     results = _results(model)
     assert "notes.md" in results[0]
     assert "notes.md" in results[1]
@@ -373,7 +372,7 @@ def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:
     good, bad = [step["output"] for step in told.steps if step.get("output")]
     assert "one" in good
     assert "wrong" in bad
-    assert told.reply.startswith("**Verification** A command failed or stopped. Exit status 3.")
+    assert "Verification" not in told.reply  # the steps have it
 
 
 @pytest.mark.parametrize(
@@ -473,7 +472,7 @@ def test_a_request_that_only_read_says_that_nothing_was_edited(web: Program) -> 
         [called("read_file", path="main.jsx"), said("I made it true."), said("It is false.")]
     )
     told = web.ask(model, "Fix main.jsx.")
-    assert told.reply.startswith("**Verification** No file edits were recorded for this request.")
+    assert told.reply == "It is false."
 
 
 def test_a_number_worked_out_before_can_be_used_again(web: Program) -> None:
@@ -954,7 +953,7 @@ def test_the_list_of_tasks_is_shown(web: Program) -> None:
         ]
     )
     told = web.ask(model, "Look first, then write a.txt.")
-    assert told.reply == f"{SAVED}Done."
+    assert told.reply == "Done."
     assert told.todos[0] == tasks
     assert told.todos[-1] in (done, [])
 

@@ -31,6 +31,9 @@ pub struct Meta {
     pub display: String,
     prompt: String,
     pub effort: String,
+    /// Where the user is, or "" for where this computer is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
     pub web_owner: bool,
     /// The chat's transcript.
     pub session: String,
@@ -66,6 +69,7 @@ pub struct New {
     pub display: String,
     pub prompt: String,
     pub effort: String,
+    pub timezone: String,
     pub web_owner: bool,
     pub session: String,
     pub title: String,
@@ -88,6 +92,7 @@ impl Meta {
             display: new.display,
             prompt: new.prompt,
             effort: new.effort,
+            timezone: new.timezone,
             web_owner: new.web_owner,
             session: new.session,
             sent_ms: (now * 1000.0) as i64,

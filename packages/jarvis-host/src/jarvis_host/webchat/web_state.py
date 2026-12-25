@@ -143,6 +143,7 @@ class WebTurn:
     previous: str = ""
     run_id: str = ""
     recovering: bool = False
+    timezone: str = ""  # where the user is, by the page; "" for where this computer is
     current: str | None = None
     # The profile is the owner's: what it sends to the web is not judged (ADR 0079). Never part of
     # the persisted link state.

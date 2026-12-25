@@ -411,12 +411,16 @@ before the model plans, inspects or answers. The same guidance applies
 to short explanations and read-only reviews. The prompt tells Jarvis
 to skip guides for ordinary facts and calculations.
 
-After a file inspection, Web reports that it recorded no edits if there
-are no effects, checks or other verification notes. This note can
-contradict the answer. The record outlives a restart. A failed save does not count as an edit.
-Web tracks document corrections by output file. An incomplete read
-request that never ran does not count as an inspection. Check Steps
-for partial results and refusals.
+A reply holds Jarvis's own words alone. What failed or was refused is in Steps, and Jarvis is told to
+say it in the reply. One sentence is added when nobody knows how the last action ended, such as after
+a restart in the middle of it. Replies saved before December 2026 can still begin with a line marked
+Verification.
+
+A request that is stopped or fails keeps the summary of the chat that it made, so the next one does
+not make it again.
+
+The page tells Jarvis your time zone with each message. The day, the time and the clock of its tools
+follow it; without one they follow the computer that runs Jarvis.
 
 A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
