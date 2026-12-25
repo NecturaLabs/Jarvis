@@ -331,11 +331,10 @@ package manager. A project Jarvis starts gets the public
 or the usual strict tools of its language where the standard does not apply. In an existing
 project without a linter Jarvis can offer to add one. A single script gets none.
 
-Jarvis is told to write a failing test before new behavior and before a bug fix. Two reminders
-back this up. If code changed in a project that has a linter set up and none has passed on it since, Jarvis is sent back
-before it answers, up to three times while it keeps working on the findings. It installs no linter for this. After a task with a
-list or with three or more code files, it audits its own result once against your request.
-The reminders ask the model for the work and do not prove that it was done well.
+Jarvis is told to write a failing test before new behavior and before a bug fix. If code changed in a project
+that has a linter set up and none has passed on it since, Jarvis is sent back before it answers, up to three
+times while it keeps working on the findings. It installs no linter for this. The reminder asks the model for
+the work and does not prove that it was done well.
 
 Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor

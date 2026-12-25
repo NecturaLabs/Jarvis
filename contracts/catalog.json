@@ -751,7 +751,7 @@
         "type": "function",
         "function": {
           "name": "edit_document",
-          "description": "Save a new local copy. Set, clear (blank), add or remove a PDF text field by name, DOCX table row by label or XLSX cell by Sheet!A1. PDF add needs x,y from bottom left in points. Replace exact unique text in Word or simple PDF. Redact replaces a phrase or Excel cell with [REDACTED].",
+          "description": "Change a PDF, DOCX or XLSX file, never text or code, and save it as a copy. Set, clear (blank), add or remove a PDF text field by name, DOCX table row by label or XLSX cell by Sheet!A1. PDF add needs x,y from bottom left in points. Replace exact unique text in Word or simple PDF. Redact replaces a phrase or Excel cell with [REDACTED].",
           "parameters": {
             "type": "object",
             "properties": {

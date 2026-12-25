@@ -733,7 +733,8 @@ impl Local {
         for group in [&mut dirs, &mut files] {
             group.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
         }
-        let everything = named.is_none() && args["changed"] != true && rows.offset == 0;
+        let everything = named.is_none() && rows.offset == 0;
+        let dated = args["changed"] == true;
         let folders: Vec<_> = dirs.iter().map(|(name, _)| scope.join(name)).collect();
         for (name, info) in dirs.into_iter().chain(files) {
             if named.as_ref().is_some_and(|named| !named.is_match(&name)) {
@@ -744,11 +745,8 @@ impl Local {
                 format!("dir  {label}")
             } else if info.link {
                 format!("link {label}")
-            } else if args["changed"] == true {
-                let size = size(info.size);
-                format!("file {label} ({size}, {})", self.changed(&info))
             } else {
-                format!("file {label} ({})", size(info.size))
+                format!("file {label} ({})", self.told(&info, dated))
             };
             rows.add(&label, &info, line, None, true);
             if rows.index == rows.offset {
@@ -765,14 +763,24 @@ impl Local {
         }
         let mut listed = rows.finish(false, "")?;
         if everything && listed["truncated"] == false {
-            listed["below"] = json!(self.below(folders, cancel));
+            listed["below"] = json!(self.below(folders, dated, cancel));
         }
         Ok(listed)
     }
 
+    /// How large a file is, and when it changed if that was asked for.
+    fn told(&self, info: &Info, dated: bool) -> String {
+        let size = size(info.size);
+        if dated {
+            format!("{size}, {}", self.changed(info))
+        } else {
+            size
+        }
+    }
+
     /// The files in these folders and all folders in them, a row each. None when there are none, or
     /// more than one look at a small project should show.
-    fn below(&self, mut folders: Vec<PathBuf>, cancel: &AtomicBool) -> Option<String> {
+    fn below(&self, mut folders: Vec<PathBuf>, dated: bool, cancel: &AtomicBool) -> Option<String> {
         let left_out = |path: &Path| {
             let name = path.file_name().and_then(|name| name.to_str());
             name.is_none_or(|name| {
@@ -796,7 +804,8 @@ impl Local {
             files.sort_by(|a, b| a.0.cmp(&b.0));
             dirs.sort_by(|a, b| b.0.cmp(&a.0));
             rows.extend(files.into_iter().map(|(name, info)| {
-                format!("{} ({})", self.label(&folder.join(name)), size(info.size))
+                let label = self.label(&folder.join(name));
+                format!("{label} ({})", self.told(&info, dated))
             }));
             folders.extend(dirs.into_iter().map(|(name, _)| folder.join(name)));
         }

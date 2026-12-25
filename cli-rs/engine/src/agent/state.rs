@@ -67,8 +67,6 @@ pub(super) struct Turn {
     pub(super) setup_known: bool,
     /// Code was written, or a linter is known to have failed, since the last time it was asked.
     pub(super) lint_moved: bool,
-    pub(super) code_files: HashSet<String>,
-    pub(super) reviewed: bool,
     /// The answer gave a figure without a look-up, so the next step has to call a tool.
     pub(super) must_look: bool,
     /// The one tool to call then.

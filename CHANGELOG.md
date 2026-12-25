@@ -55,6 +55,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - In the terminal client Jarvis reads its guides beside its first look at the files, not in a step of their own, makes several edits
   and the test for them in one step, and may run tests to find a cause. It is shown its task list after eight steps of work, no longer
   after two, and is not told to doubt a search that finds nothing once it changed a file.
+- After larger work Jarvis is no longer sent back to audit it before it answers, in the terminal client and in Jarvis Web. In eight
+  recorded cases it found nothing, spent up to seven steps on it, and once took its own fix out of the files and wrote it again.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

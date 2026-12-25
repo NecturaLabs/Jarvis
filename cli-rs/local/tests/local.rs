@@ -731,6 +731,9 @@ fn a_list_shows_what_the_folders_of_a_small_project_hold() {
         below,
         "app/main.py (1 bytes)\napp/web/page.py (1 bytes)\ntests/test_main.py (1 bytes)</data>"
     );
+    let dated = call(&mut l, "list_files", json!({"changed":true}));
+    let dated = dated["model_text"].as_str().unwrap();
+    assert!(dated.contains("app/web/page.py (1 bytes, "), "{dated}");
     for args in [json!({"pattern":"*.md"}), json!({"path":"app/web"})] {
         let list = call(&mut l, "list_files", args);
         assert!(!list["model_text"].as_str().unwrap().contains("its folders"));

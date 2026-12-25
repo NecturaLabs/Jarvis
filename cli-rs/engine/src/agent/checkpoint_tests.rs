@@ -375,8 +375,10 @@ fn a_checkpoint_of_the_first_format_can_be_read() {
             fields.keys().cloned().collect()
         };
         let mut gone: Vec<_> = names(&old).difference(&names(&now)).cloned().collect();
-        // Nothing reads it any more: a check that needs a shell runs since then.
-        gone.retain(|name| name != "inspection_only");
+        // Nothing reads these any more: a check that needs a shell runs since then, and larger
+        // code work is no longer sent back for an audit.
+        let dropped = ["inspection_only", "reviewed", "code_files"];
+        gone.retain(|name| !dropped.contains(&name.as_str()));
         assert!(gone.is_empty(), "{part}: {gone:?}");
     }
 }
@@ -845,8 +847,7 @@ fn every_note_of_the_engine_is_known_again() {
         notes::NO_WORDS.to_owned(),
         notes::NO_EVIDENCE.to_owned(),
         notes::report("exit <1>"),
-        both(&notes::open_tasks(3), notes::REVIEW),
-        both(&notes::lint(asked), notes::REVIEW),
+        both(&notes::open_tasks(3), &notes::lint(asked)),
         notes::without_tasks(&list).unwrap(),
         notes::without_tasks(&both(notes::LAST, &list)).unwrap(),
         work,
