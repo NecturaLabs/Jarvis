@@ -97,7 +97,10 @@ fn drives() -> (Vec<PathBuf>, Vec<PathBuf>) {
             .filter_map(|disk| std::fs::read_to_string(disk.join("removable")).ok())
             .any(|said| said.trim() == "1")
     };
-    mounted(&mounts, removable)
+    let (mut drives, closed) = mounted(&mounts, removable);
+    // A single file can be mounted, too.
+    drives.retain(|drive| drive.is_dir());
+    (drives, closed)
 }
 
 #[cfg(any(target_os = "linux", test))]

@@ -477,13 +477,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 300,
-                "description": "Text to find, in any case"
+                "description": "Text inside files, in any case. For names use glob"
               },
               "glob": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 100,
-                "description": "Only names like this, such as *.py, src/*.py or *part of a name*"
+                "description": "Only names like this, such as *.py, src/*.{js,ts} or *part of a name*"
               },
               "mode": {
                 "type": "string",

@@ -2969,7 +2969,7 @@ fn a_command_past_its_limit_goes_on_in_the_background() {
     until("no notice", || l.tasks().has_notices());
     let told = l.tasks().notices().join("");
     assert!(
-        told.contains("exit 0") && told.ends_with("early\nlate"),
+        told.contains("exit 0") && told.replace(' ', "").ends_with("early\nlate"),
         "{told}"
     );
 }
@@ -3213,4 +3213,73 @@ fn an_error_inside_a_script_that_ends_well_is_named() {
             .contains("A part before"),
         "{done}"
     );
+}
+
+#[test]
+fn a_search_finds_names_also_when_it_asked_for_text() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.root.join("papers/Receipts")).unwrap();
+    fs::write(f.root.join("papers/receipt_7.md"), "paid").unwrap();
+    fs::write(f.root.join("papers/bill.txt"), "a lamp").unwrap();
+    let mut l = f.local("yolo", false);
+    let mut look = |args: Value| {
+        let found = call(&mut l, "search_files", args);
+        (
+            found["text"].as_str().unwrap().to_owned(),
+            found["model_text"].as_str().unwrap().to_owned(),
+        )
+    };
+    // A pattern for names in the place of the text.
+    for args in [
+        json!({"query":"*receipt*"}),
+        json!({"query":"*receipt*","mode":"files"}),
+    ] {
+        let (text, said) = look(args);
+        assert_eq!(text, "papers/Receipts/\npapers/receipt_7.md");
+        assert!(said.contains("read as a pattern for names"), "{said}");
+    }
+    // Words that only names hold.
+    let (text, said) = look(json!({"query":"receipt"}));
+    assert_eq!(text, "No entries.");
+    assert!(
+        said.contains("these names do: papers/Receipts, papers/receipt_7.md."),
+        "{said}"
+    );
+    let (text, said) = look(json!({"query":"lamp"}));
+    assert_eq!(text, "papers/bill.txt:1: a lamp");
+    assert!(!said.contains("these names"), "{said}");
+    // However the words of a name are joined.
+    fs::create_dir(f.root.join("moon-garden")).unwrap();
+    for args in [
+        json!({"glob":"*moon garden*"}),
+        json!({"query":"moon garden"}),
+    ] {
+        assert!(look(args).1.contains("moon-garden"));
+    }
+    let (_, said) = look(json!({"glob":"*sun garden*","path":"papers"}));
+    assert!(said.contains("Nothing there has such a name"), "{said}");
+    // Several names in one pattern.
+    let (text, _) = look(json!({"glob":"*{bill,RECEIPT_}*.{md,txt}"}));
+    assert_eq!(text, "papers/bill.txt\npapers/receipt_7.md");
+    assert_eq!(
+        look(json!({"glob":"{bill.txt","path":"papers"})).0,
+        "No entries."
+    );
+    // Stars that belong to the text stay text.
+    let (_, said) = look(json!({"query":"**lamp**"}));
+    assert!(!said.contains("pattern for names"), "{said}");
+}
+
+#[cfg(windows)]
+#[test]
+fn both_streams_are_kept_in_the_order_in_which_they_were_printed() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let done = call(
+        &mut l,
+        "run_command",
+        json!({"command":"echo one& echo two 1>&2& echo three& ping -n 1 127.0.0.1 > nul& echo four"}),
+    );
+    let text = done["text"].as_str().unwrap().replace(' ', "");
+    assert_eq!(text, "exit0\none\ntwo\nthree\nfour", "{done}");
 }

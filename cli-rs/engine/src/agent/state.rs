@@ -498,16 +498,17 @@ impl Turn {
                 matches!(result["exit_code"].as_i64(), Some(0 | 1))
                     && matches!(text.trim(), "exit 0" | "exit 1")
             }
-            // Anything else in between is another attempt at the work.
-            "todo_write" | "read_guide" | "use_tools" => return None,
-            _ => false,
+            "write_file" => false,
+            // Looking around says nothing of whether the search is a good one.
+            _ => return None,
         };
         self.in_vain = if vain { self.in_vain + 1 } else { 0 };
-        if self.in_vain < 2 {
-            return None;
+        match self.in_vain {
+            2 => Some(notes::NOTHING_FOUND),
+            // Said again after each further one, as nothing else ends the search.
+            4.. => Some(notes::STOP_LOOKING),
+            _ => None,
         }
-        self.in_vain = 0;
-        Some(notes::NOTHING_FOUND)
     }
     pub(super) fn web_retry_hint(
         &mut self,

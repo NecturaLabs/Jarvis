@@ -195,7 +195,13 @@ impl Output {
     /// Where the command writes: both of its streams, in the order in which it prints.
     fn streams(&self) -> io::Result<(Stdio, Stdio)> {
         let mut options = File::options();
-        options.append(true).create_new(true);
+        options.create_new(true);
+        // The programs of Git for Windows print nothing into a file that is open only to append.
+        // Both streams share one place in the file, so neither writes over the other.
+        #[cfg(windows)]
+        options.write(true);
+        #[cfg(unix)]
+        options.append(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(&self.path)?;
