@@ -604,7 +604,7 @@ fn a_request_heard_in_the_sandbox_counts_as_the_users_there_alone() {
     );
 }
 
-/// An address with a key in it, which only somebody who has it can give.
+/// An address with a key in it.
 const SIGNED: [&str; 3] = [
     "https://a.example/?k=",
     "a8f5f167f44f4964e6c998de",
@@ -624,8 +624,6 @@ fn a_look_up_carries_nothing_off_that_the_user_would_not_send() {
         ("web_search", mine.clone()),
         ("reddit_search", mine),
         ("web_search", json!({"query": SIGNED[1..].concat()})),
-        ("web_read", json!({"url": SIGNED.concat()})),
-        ("see_pictures", json!({"url": SIGNED.concat()})),
         ("weather", json!({"place": "10.0.0.4"})),
     ] {
         let refused = asks(tool, args);
@@ -673,30 +671,15 @@ fn the_reader_of_pages_starts_with_the_look_up_and_not_after_it() {
 }
 
 #[test]
-fn an_address_with_a_key_opens_when_somebody_gave_it() {
+fn an_address_with_a_key_is_asked_for_whoever_named_it() {
     let home = Tools::new("");
-    let signed = SIGNED.concat();
-    let read = |groups: &[Box<dyn Group>]| {
-        let args = json!({"url": signed});
-        let end = home.call_of(groups, "web_read", args, Request::default());
-        end.unwrap_err().how
-    };
-    let groups = || groups::all(&home.desk.values, &home.desk.place, "a");
-    let nobody = groups();
-    assert_eq!(read(&nobody), How::Refused);
-    // The network fails, which is as far as a given address gets here.
-    let user = groups();
-    user.iter()
-        .for_each(|group| group.heard(&format!("Read {signed}.")));
-    assert_eq!(read(&user), How::Failed);
-    let file = groups();
-    file.iter().for_each(|group| group.gave(&signed));
-    assert_eq!(read(&file), How::Failed);
-    // Another conversation knows nothing of it, and another mode of the same one does.
-    let mut next = groups();
-    assert_eq!(read(&next), How::Refused);
-    groups::go_on(&mut next, &user);
-    assert_eq!(read(&next), How::Failed);
+    for tool in ["web_read", "see_pictures"] {
+        let before = home.wire.0.load(Ordering::Relaxed);
+        let failed = home.call(tool, json!({"url": SIGNED.concat()}), Request::default());
+        // The network fails, which is as far as an address gets here.
+        assert_eq!(failed.unwrap_err().how, How::Failed, "{tool}");
+        assert!(home.wire.0.load(Ordering::Relaxed) > before, "{tool}");
+    }
 }
 
 #[test]
@@ -721,7 +704,6 @@ fn a_page_is_opened_in_the_browser_for_nobody_but_the_user() {
         "https://a.example/$HOME",
         "https://user@a.example/",
         "https://b\u{fc}cher.example/",
-        &SIGNED.concat(),
     ] {
         let refused = open(url, Request::default()).unwrap_err();
         assert_eq!(refused.how, How::Refused, "{url}");
@@ -806,7 +788,6 @@ fn a_video_of_the_users_is_seen_as_what_a_file_says() {
         ("~/shut.mkv", "file"),
         ("file:///etc/passwd", "tool_status"),
         ("https://a.example/x y", "tool_status"),
-        (&SIGNED.concat(), "tool_status"),
     ] {
         let refused = watch(source, Request::default()).unwrap_err();
         assert_eq!((refused.how, &*refused.origin), (How::Refused, origin));
@@ -896,32 +877,6 @@ fn a_password_is_typed_and_never_shown_again() {
 }
 
 #[test]
-fn what_a_file_or_a_preview_shows_gives_no_address_once_the_web_was_read() {
-    let home = Tools::browser();
-    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
-    let call = |tool: &str, args: Value| home.call_of(&groups, tool, args, Request::default());
-    let address = |number: u8| format!("{}{number}", SIGNED.concat());
-    let shows = |of_file: u8, of_preview: u8| {
-        let file = format!("See {} there.", address(of_file));
-        groups.iter().for_each(|group| group.gave(&file));
-        call("browser_preview", json!({"path": "~/site"})).unwrap();
-        let types = json!({"element": "e2", "text": address(of_preview)});
-        call("browser_act", types).unwrap();
-    };
-    shows(1, 2);
-    for number in [1, 2] {
-        let opened = call("browser_open", json!({"url": address(number)}));
-        assert!(opened.is_ok(), "{number}");
-    }
-    // A page may have had the model write these there.
-    shows(3, 4);
-    for number in [3, 4] {
-        let refused = call("browser_open", json!({"url": address(number)}));
-        assert_eq!(refused.unwrap_err().how, How::Refused, "{number}");
-    }
-}
-
-#[test]
 fn a_click_that_may_have_happened_is_told_as_that() {
     let home = Tools::browser();
     let groups = groups::all(&home.desk.values, &home.desk.place, "a");
@@ -933,8 +888,6 @@ fn a_click_that_may_have_happened_is_told_as_that() {
     );
     let none = call("browser_open", json!({})).unwrap_err();
     assert!(none.why.contains("nothing to read on"), "{}", none.why);
-    let secret = call("browser_open", json!({"url": SIGNED.concat()})).unwrap_err();
-    assert_eq!(secret.how, How::Refused);
     call("browser_open", json!({"url": "https://birds.example/deaf"})).unwrap();
     let (_, bound, summary) = home.told(&groups, json!({"element": "e1"}));
     let bound = bound.unwrap();

@@ -2713,7 +2713,8 @@ fn a_search_that_takes_too_long_tells_what_it_has_and_goes_on() {
     let mut args = json!({"glob":"needle*"});
     let mut found = vec![];
     let mut pages = 0;
-    l.patience = std::time::Duration::from_micros(300);
+    // Not even time for one look: each page still gets one step further.
+    l.patience = std::time::Duration::ZERO;
     loop {
         let page = call(&mut l, "search_files", args.clone());
         assert_eq!(page["ok"], true, "{page}");
