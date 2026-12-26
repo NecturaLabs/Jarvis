@@ -276,7 +276,7 @@ def main() -> None:
         default=os.environ.get("URL") if os.environ.get("NETLIFY") else None,
         help="Public site origin for the CLI and ACP installers (automatic on Netlify).",
     )
-    parser.add_argument("--client-dir", type=Path, help="Folder with all six native binaries")
+    parser.add_argument("--client-dir", type=Path, help="Folder with the native binaries")
     args = parser.parse_args()
     build(args.api, args.out, page=args.page or "", client_dir=args.client_dir)
     print(f"Wrote the page for {args.api} to {args.out}")

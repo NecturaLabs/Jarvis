@@ -51,7 +51,8 @@ pull request. To test the distribution crate without the real client, build
 | macOS | `x86_64-apple-darwin` | `aarch64-apple-darwin` |
 | Windows | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` |
 
-Builds for macOS on x64 are paused since 2026-12-26: CI makes none, and Jarvis Web offers none.
+Since 2026-12-26 CI builds only the two x64 targets for Linux and Windows. The other four are paused until the maintainer
+says otherwise. For the three ARM64 targets Jarvis Web still offers the last build made; for macOS on x64 it offers none.
 
 The Windows runner must build the launcher and client with the static MSVC
 runtime. Run `bash check-runtime.sh` from `cli-rs` once per executable, passing its path. The offline

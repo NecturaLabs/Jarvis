@@ -20,6 +20,7 @@ env:
   JARVIS_WEB_RELEASE_ORIGIN: ${{ vars.JARVIS_WEB_RELEASE_ORIGIN }}
 
 jobs:
+  # Only these two systems for now (owner, 2026-12-26). The jobs of Macs and of ARM64 are in this file's history.
   x86_64_unknown_linux_musl:
     runs-on: ubuntu-24.04
     permissions:
@@ -39,44 +40,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  aarch64_unknown_linux_musl:
-    runs-on: ubuntu-24.04-arm
-    permissions:
-      contents: read
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: bash cli-rs/build-web.sh aarch64-unknown-linux-musl
-        shell: bash
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: web-aarch64-unknown-linux-musl
-          path: cli-rs/dist/jarvis-*
-          if-no-files-found: error
-          retention-days: 7
-
-  aarch64_apple_darwin:
-    runs-on: macos-latest
-    permissions:
-      contents: read
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: bash cli-rs/build-web.sh aarch64-apple-darwin
-        shell: bash
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: web-aarch64-apple-darwin
-          path: cli-rs/dist/jarvis-*
-          if-no-files-found: error
-          retention-days: 7
-
   x86_64_pc_windows_msvc:
     runs-on: windows-latest
     permissions:
@@ -92,25 +55,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: web-x86_64-pc-windows-msvc
-          path: cli-rs/dist/jarvis-*
-          if-no-files-found: error
-          retention-days: 7
-
-  aarch64_pc_windows_msvc:
-    runs-on: windows-11-arm
-    permissions:
-      contents: read
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: bash cli-rs/build-web.sh aarch64-pc-windows-msvc
-        shell: bash
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: web-aarch64-pc-windows-msvc
           path: cli-rs/dist/jarvis-*
           if-no-files-found: error
           retention-days: 7

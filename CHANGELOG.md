@@ -409,7 +409,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
-- There are no new builds of the terminal client for Macs with an Intel processor for now. An installed one keeps working and stays at its build.
+- New builds of the terminal client are for x64 Linux and Windows alone for now, not for Macs or ARM64. A client installed on one of those keeps working and stays at its build.
 - Jarvis Web and the terminal client share the rules for careful work, and their tools the same names. A site is published and
   changed with one tool and listed with another, one tool keeps, corrects and forgets what should last, and music,
   documents, artifacts, sites, the preview and pictures are loaded when a request needs them

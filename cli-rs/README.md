@@ -26,8 +26,8 @@ text and settings names. The prompt begins with `guides/system.md`. Edit them by
 The catalog lists all optional services. A running client must also
 check availability, channel, trust and permission mode before dispatch.
 
-The **Native client** workflow builds standalone archives for Linux, macOS and Windows
-on x64 and ARM64. These archives are test artifacts. They do not update
+The **Native client** workflow builds standalone archives for Linux and Windows
+on x64. These archives are test artifacts. They do not update
 the public installer.
 
 ## Exercise a test build

@@ -87,8 +87,8 @@ editor. A second installation must preserve the selected gateway and sign-in.
 
 ## Check the native client
 
-The **Native client** workflow runs the [verification script](../../cli-rs/verify.sh) on x64 and ARM64 runners for
-Linux, macOS and Windows, and checks the Windows installer. It runs for each pull request and each push to `dev`
+The **Native client** workflow runs the [verification script](../../cli-rs/verify.sh) on x64 runners for
+Linux and Windows, and checks the Windows installer. It runs for each pull request and each push to `dev`
 that changes the client. Each target has five jobs: `lint`, `client` (the client's unit tests), `program` (the
 tests that start it), `crates` (those of the other crates) and `release`. Open the one that failed. `bash cli-rs/verify.sh <target> <part>` runs one part, and all of them without a part.
 The `release` job signs its manifests with a temporary key. GitHub keeps the test archives and manifests for seven days.
@@ -106,7 +106,7 @@ the served template. To check the mapping, run
 
 ## Publish a CLI build
 
-The **Web client binaries** workflow builds the native client for all six supported platforms, on each push to a
+The **Web client binaries** workflow builds the native client for x64 Linux and Windows, on each push to a
 topic branch that changes the client and when you start it by hand. Set the GitHub Actions variable
 `JARVIS_WEB_RELEASE_ORIGIN` to the public HTTPS origin that hosts the installers. Each build embeds this origin
 and the number of commits reachable from the source commit, including merges.
@@ -114,9 +114,18 @@ Use a full checkout. Publish only when that commit is the tip of `dev` and
 `git rev-list --count HEAD` exceeds the live build in `/cli/release.json`.
 Rebuilding the same commit keeps its number. Never replace a published build
 with different bytes under the same number. The site builder reads the number
-from all six executables.
-Download all six `web-*` artifacts from the same checked commit with
-`gh run download <run> --pattern 'web-*' --dir <folder>`. Put the six executables
+from every executable.
+
+Macs and ARM64 have no new builds for now, and an installed client keeps the build it has. The live release still
+offers its three ARM64 files. The site takes files of one build only, so the next release must drop those three. To do that:
+
+- Take them out of `TARGETS` in `tools/webchat_site.py` and out of `sha256.json`.
+- Let `install.sh.in` and `install.ps1.in` say that there is no build for that system.
+- Correct what names the systems: `README.md`, `docs/testers.md`, the page's `InstallClient.tsx` and
+  `tests/test_webchat_service.py`.
+
+Download both `web-*` artifacts from the same checked commit with
+`gh run download <run> --pattern 'web-*' --dir <folder>`. Put the executables
 in one directory. Record their SHA-256 digests by target in
 the installer templates’ `sha256.json` file and the corresponding source commit in the installer
 templates. Keep the Windows `.exe` suffix on disk only.
