@@ -780,7 +780,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   report blocked actions. Esc keeps a partial reply and your unsent draft.
   Switching back to Ask keeps chat open even in an untrusted folder.
 
-- CI runs static checks alongside three test partitions and reports combined coverage.
+- CI runs static checks alongside five test partitions and reports combined coverage.
   Native builds run independently on six targets. CI dropped the dedicated Python
   wheel jobs and tag checks. Weekly runs exclude workspace packages from dependency
   audits and repeat two wake clip tests.

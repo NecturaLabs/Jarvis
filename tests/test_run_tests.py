@@ -1,6 +1,7 @@
 """The CI partitions cover the files of an unpartitioned test run, and whole runs take turns."""
 
 import fcntl
+import shutil
 import subprocess
 import sys
 import threading
@@ -20,7 +21,40 @@ def test_partitions_never_lose_or_repeat_files(tmp_path: Path) -> None:
         assert part
         assert part == run_tests.partition_files(tmp_path, files[::-1], index, 3)
         assigned.extend(part)
-    assert sorted(assigned) == sorted(files)
+    assert sorted(assigned) == [run_tests.Piece(file) for file in sorted(files)]
+
+
+def test_the_pieces_of_a_file_hold_each_of_its_tests_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    name = "tests/test_long.py"
+    monkeypatch.setattr(run_tests, "PIECES", {name: 3})
+    (tmp_path / "tests").mkdir()
+    shutil.copy(Path(__file__).with_name("conftest.py"), tmp_path / "tests")
+    (tmp_path / name).write_text(
+        "import pathlib, pytest\n\n"
+        # A set's order, and so which name a value gets, goes by the hash seed.
+        "@pytest.mark.parametrize('n', {(str(n),) for n in range(10)})\n"
+        "def test_n(n):\n    with open('ran', 'a') as ran:\n        ran.write(f'{n[0]} ')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
+    monkeypatch.chdir(tmp_path)
+
+    pieces = [run_tests.partition_files(tmp_path, [Path(name)], i, 3) for i in (1, 2, 3)]
+    assert all(pieces)
+    assert run_tests.main(["--workers", "3"]) == 0, capfd.readouterr()
+    assert sorted((tmp_path / "ran").read_text().split()) == [str(n) for n in range(10)]
+
+    (tmp_path / "ran").unlink()
+    assert run_tests.main(["--workers", "1"]) == 0  # one process has every piece
+    assert sorted((tmp_path / "ran").read_text().split()) == [str(n) for n in range(10)]
+
+
+def test_the_files_in_pieces_are_there() -> None:
+    root = Path(__file__).parents[1]
+    assert run_tests.PIECES
+    assert all((root / name).is_file() for name in {*run_tests.PIECES, *run_tests.HEAVY_WEIGHTS})
 
 
 @pytest.mark.parametrize(("index", "total"), [(0, 2), (3, 2), (1, 0), (1, 4)])
