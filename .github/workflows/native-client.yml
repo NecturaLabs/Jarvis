@@ -32,7 +32,7 @@ env:
   SDL_AUDIODRIVER: dummy
 
 jobs:
-  # Only these two systems for now (owner, 2026-12-26). The jobs of Macs and of ARM64 are in this file's history.
+  # Only these three systems for now (owner, 2026-12-26). The others' jobs are in this file's history.
   # Each part starts from the dependencies that the last run on `dev` built. `verify.sh` names the toolchain, so
   # its digest is in their key. `program` takes those of `client`, and those of `lint` would save it little.
   x86_64_windows:
@@ -97,6 +97,39 @@ jobs:
         if: matrix.part == 'release'
         with:
           name: jarvis-x86_64-unknown-linux-musl
+          path: cli-rs/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  aarch64_macos:
+    name: aarch64-apple-darwin, ${{ matrix.part }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one part's failure hides none of the others
+      matrix:
+        part: [lint, client, program, crates, release]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.part != 'lint'
+        with:
+          workspaces: cli-rs
+          shared-key: client-aarch64-apple-darwin-${{ matrix.part == 'program' && 'client' || matrix.part }}-${{ hashFiles('cli-rs/verify.sh') }}
+          cache-bin: false
+          save-if: ${{ matrix.part != 'program' && (github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch') }}
+      - run: bash cli-rs/verify.sh aarch64-apple-darwin "$PART"
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.part == 'release'
+        with:
+          name: jarvis-aarch64-apple-darwin
           path: cli-rs/dist/
           if-no-files-found: error
           retention-days: 7

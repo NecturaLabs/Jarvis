@@ -780,9 +780,11 @@ def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
     assert runners == {
         "ubuntu-24.04",
         "windows-latest",
+        "macos-latest",
     }
     text = (WORKFLOW_DIR / name).read_text(encoding="utf-8")
-    assert set(re.findall(r"bash cli-rs/[\w-]+\.sh (x86_64\S+)", text)) == {
+    assert set(re.findall(r"bash cli-rs/[\w-]+\.sh ((?:x86_64|aarch64)\S+)", text)) == {
+        "aarch64-apple-darwin",
         "x86_64-unknown-linux-musl",
         "x86_64-pc-windows-msvc",
     }
@@ -827,7 +829,7 @@ def test_web_client_builds_fetch_complete_history() -> None:
     workflow = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
     assert "github.run_number" not in workflow
     builds = jobs(parse(workflow))
-    assert len(builds) == 2
+    assert len(builds) == 3
     for job in builds.values():
         checkout = next(
             step
