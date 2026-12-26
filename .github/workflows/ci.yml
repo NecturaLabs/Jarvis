@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     env:
       UV_PYTHON_PREFERENCE: managed
       PART: ${{ matrix.part }}
@@ -217,7 +217,7 @@ jobs:
           set -euo pipefail
           uv sync --locked --only-group dev
           # Explicit paths make a missing artifact fatal. Coverage otherwise warns and skips bad data.
-          PYTHONWARNINGS=error uv run --no-sync coverage combine coverage-parts/part-{1,2,3}
+          PYTHONWARNINGS=error uv run --no-sync coverage combine coverage-parts/part-{1,2,3,4,5}
 
       - name: Coverage table
         run: uv run --no-sync coverage report

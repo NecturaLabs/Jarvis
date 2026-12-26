@@ -52,7 +52,19 @@ HEAVY_WEIGHTS = {
     "tests/test_cli.py": 3,
     "tests/test_webchat_service.py": 3,
     "tests/test_voice_first_audio_tool.py": 3,
+    "tests/test_install_programs.py": 125,
 }
+# Files that take longer than a shard should: their tests are shared among so many pieces.
+PIECES = {"tests/test_install_programs.py": 8}
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Piece:
+    """A test file, or one of the equal parts of its tests (`number` starts at 1)."""
+
+    path: Path
+    number: int = 1
+    of: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,34 +85,45 @@ def _discover_files(root: Path, requested: Sequence[str]) -> list[Path]:
     return [p for p in files if (root / p).is_file()]
 
 
-def _shard_files(root: Path, files: Sequence[Path], workers: int) -> list[list[Path]]:
-    """Distribute files across `workers` buckets by weighted descending size (LPT scheduling)."""
-    count = max(1, min(workers, len(files)))
-    buckets: list[list[Path]] = [[] for _ in range(count)]
+def _pieces(files: Sequence[Path]) -> list[Piece]:
+    cut = ((path, PIECES.get(path.as_posix(), 1)) for path in files)
+    return [Piece(path, number, of) for path, of in cut for number in range(1, of + 1)]
+
+
+def _shard_pieces(root: Path, pieces: Sequence[Piece], workers: int) -> list[list[Piece]]:
+    """Distribute pieces across `workers` buckets by weighted descending size (LPT scheduling)."""
+    count = max(1, min(workers, len(pieces)))
+    buckets: list[list[Piece]] = [[] for _ in range(count)]
     loads = [0] * count
     sized = sorted(
         (
-            (p, max(1, (root / p).stat().st_size) * HEAVY_WEIGHTS.get(p.as_posix(), 1))
-            for p in files
+            (
+                p,
+                max(1, (root / p.path).stat().st_size)
+                * HEAVY_WEIGHTS.get(p.path.as_posix(), 1)
+                // p.of,
+            )
+            for p in pieces
         ),
-        key=lambda item: (-item[1], item[0].as_posix()),
+        key=lambda item: (-item[1], item[0]),
     )
-    for path, weight in sized:
+    for piece, weight in sized:
         idx = min(range(count), key=lambda i: loads[i])
-        buckets[idx].append(path)
+        buckets[idx].append(piece)
         loads[idx] += weight
     return [b for b in buckets if b]
 
 
-def partition_files(root: Path, files: Sequence[Path], index: int, total: int) -> list[Path]:
+def partition_files(root: Path, files: Sequence[Path], index: int, total: int) -> list[Piece]:
     """Select a one-based CI partition independently of the runner's CPU count.
 
     Raises:
         ValueError: a partition would be missing or empty.
     """
-    if not 1 <= index <= total <= len(files):
+    pieces = _pieces(files)
+    if not 1 <= index <= total <= len(pieces):
         raise ValueError(f"Invalid partition {index}/{total} for {len(files)} test files")
-    return _shard_files(root, files, total)[index - 1]
+    return _shard_pieces(root, pieces, total)[index - 1]
 
 
 def _short_temp_parent() -> Path:
@@ -133,7 +156,7 @@ def run_folder(parent: Path) -> Generator[tuple[Path, int]]:
             yield folder, held.fileno()
 
 
-def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, int, float, str]:
+def _run_shard(idx: int, shard: Sequence[Piece], cfg: _RunConfig) -> tuple[int, int, float, str]:
     env = os.environ.copy()
     env["PIPEWIRE_REMOTE"] = "/nonexistent"
     env["PULSE_SERVER"] = "unix:/nonexistent"
@@ -151,7 +174,8 @@ def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, i
     if cfg.durations > 0:
         cmd.append(f"--durations={cfg.durations}")
     cmd.extend(cfg.extra)
-    cmd.extend(p.as_posix() for p in shard)
+    cmd.extend(f"--piece={p.path.as_posix()}:{p.number}/{p.of}" for p in shard if p.of > 1)
+    cmd.extend(dict.fromkeys(p.path.as_posix() for p in shard))
 
     started = time.monotonic()
     with subprocess.Popen(
@@ -185,7 +209,7 @@ def _heard(proc: subprocess.Popen[str]) -> str:
 
 
 def _execute_shards(
-    shards: Sequence[Sequence[Path]], cfg: _RunConfig
+    shards: Sequence[Sequence[Piece]], cfg: _RunConfig
 ) -> list[tuple[int, int, float, str]]:
     results: list[tuple[int, int, float, str]] = []
     with ThreadPoolExecutor(max_workers=len(shards)) as pool:
@@ -287,10 +311,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.partition:
         try:
-            files = partition_files(root, files, *args.partition)
+            pieces = partition_files(root, files, *args.partition)
         except ValueError as exc:
             parser.error(str(exc))
-    shards = _shard_files(root, files, args.workers)
+    else:
+        pieces = _pieces(files)
+    shards = _shard_pieces(root, pieces, args.workers)
     if args.coverage and (root / ".coverage").exists():
         (root / ".coverage").unlink()
 
@@ -299,7 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _run(
-    shards: Sequence[Sequence[Path]], root: Path, args: argparse.Namespace, extra: Sequence[str]
+    shards: Sequence[Sequence[Piece]], root: Path, args: argparse.Namespace, extra: Sequence[str]
 ) -> int:
     started = time.monotonic()
     with run_folder(_short_temp_parent()) as (base_tmp, in_use):
@@ -320,8 +346,9 @@ def _run(
             return cov_exit
 
     wall = time.monotonic() - started
+    files = {piece.path for shard in shards for piece in shard}
     print(
-        f"run_tests: {sum(map(len, shards))} files across {len(shards)} shards in {wall:.1f}s",
+        f"run_tests: {len(files)} files across {len(shards)} shards in {wall:.1f}s",
         file=sys.stderr,
     )
     failed = [r for r in results if r[1] not in OK_EXITS]
