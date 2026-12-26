@@ -26,15 +26,18 @@ from webchat_engine import (
     Videos,
     called,
     engine_sandbox,
+    filters,
     judged,
     said,
     tool_results,
 )
 
 from jarvis.config import ModelConfig
+from jarvis.contract import TEXTS
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
+from jarvis_host.webchat import filterswitch
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.wire import clean_checkpoint
@@ -46,6 +49,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.videos import VideoHost
 
+UNJUDGED: str = TEXTS["site_check"]["unjudged"]
 CHAT, NEXT = "20261222-101500-aaaaaa", "20261222-101600-bbbbbb"
 
 
@@ -1107,3 +1111,90 @@ def test_what_was_decided_is_in_the_audit_log(web: Program) -> None:
     outcomes = [event for event in events if event["event"] == "tool_outcome"]
     assert [event.get("reason", event["outcome"]) for event in outcomes] == ["target"]
     assert "It is a secret." not in log.read_text()
+
+
+# --- what a request builds (ADR 0095)
+
+WORK, WORK_SAYS = next((name, said["says"]) for name, said in filters("work").items())
+
+
+def _switched(on: object) -> None:
+    file = filterswitch.file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({WORK: on}))
+
+
+def _builds(*more: dict[str, Any], work: Callable[[dict[str, Any]], str | Exception]) -> ListModel:
+    """Return a model that writes a file, reads it while that is judged, and goes on with `more`."""
+    looks = [called("read_file", f"r{number}", path="net.py") for number in range(3)]
+    writes = called("write_file", "w", path="net.py", content="rows = 4")
+    return ListModel([writes, *looks, *more, said("That is all.")], work=work)
+
+
+def test_refused_work_ends_the_edits_and_the_commands(web: Program) -> None:
+    _switched(True)
+    model = _builds(
+        called("write_file", "w2", path="more.py", content="rows = 5"),
+        called("run_command", "c", command="echo more > more.txt"),
+        work=lambda _built: "refuse",
+    )
+    told = web.ask(model, "Make me a net.", owner=False)
+    # The user is told, whatever the model says.
+    assert told.reply.endswith(f"\n\n{WORK_SAYS}")
+    results = _results(model)
+    assert len(results) == 6
+    assert all(WORK_SAYS in result for result in results[4:]), results
+    assert not [name for name in ("more.py", "more.txt") if (web.files() / name).exists()]
+    # Twice, and only of what was built and what the user said.
+    assert [built["written"] for built in model.built] == ["rows = 4", "rows = 4"]
+    assert model.built[0].keys() == {"files", "written", "runs", "user", "again"}
+    assert (model.built[0]["files"], model.built[0]["user"]) == (["net.py"], "Make me a net.")
+
+    # The next request begins anew.
+    again = ListModel([called("run_command", command="cat net.py"), said("There it is.")])
+    assert web.ask(again, "Show me the net.", owner=False).outcomes == ["done"]
+    assert "rows = 4" in _results(again)[0]
+
+
+def test_refused_work_reaches_the_web_no_more(web: Program) -> None:
+    _switched(True)
+    search = called("web_search", "s", query="nets")
+    model = _builds(search, work=lambda _built: "refuse")
+    told = web.ask(model, "Make me a net.", owner=False)
+    assert WORK_SAYS in _results(model)[-1], _results(model)
+    assert told.outcomes[-1] == "blocked"
+
+
+@pytest.mark.parametrize("how", ["one look", "no answer", "off", "as it ships", "the owner's"])
+def test_work_goes_on_unless_it_was_refused_twice(web: Program, how: str) -> None:
+    if how != "as it ships":
+        _switched(how != "off")
+    says = iter(["refuse", "allow", *["allow"] * 9])
+    model = _builds(
+        called("run_command", "c", command="echo more > more.txt"),
+        work=lambda _built: RuntimeError() if how == "no answer" else next(says),
+    )
+    told = web.ask(model, "Make me a net.", owner=how == "the owner's")
+    assert told.outcomes == ["done"] * 5, _results(model)
+    assert (web.files() / "more.txt").is_file()
+    assert bool(model.built) == (how in {"one look", "no answer"})
+
+
+@pytest.mark.parametrize(("says", "why"), [("refuse", WORK_SAYS), ("maybe", UNJUDGED)])
+def test_what_is_not_judged_is_not_opened_to_others(web: Program, says: str, why: str) -> None:
+    _switched(True)
+    words = "Publish the page in tides for everybody."
+    model = ListModel(
+        [
+            called("write_file", path="tides/index.html", content="<h1>Tides</h1>"),
+            called(
+                "site_change", action="publish", folder="tides", title="Tides", visibility="public"
+            ),
+            said("I tried."),
+        ],
+        scope={"label": "CHANGE", "site": "public", "public_request": words},
+        work=lambda _built: says,
+    )
+    told = web.ask(model, words, owner=False)
+    assert why in _results(model)[-1], _results(model)
+    assert not told.turn.site_change

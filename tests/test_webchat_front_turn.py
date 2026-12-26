@@ -20,7 +20,7 @@ from front_server import needs_program
 from front_sides import SITE, Side, post, serving
 from test_webchat_turn_program import Strata, allows
 from waiting import wait_until
-from webchat_engine import Videos, called, engine_sandbox, said
+from webchat_engine import Videos, called, engine_sandbox, filters, said
 
 from jarvis import contract
 from jarvis_host.personaprompt import browser_audience
@@ -558,7 +558,7 @@ def test_without_an_engine_a_page_hears_of_maintenance(server: _Serves) -> None:
 
 # Nobody has such a host, and no server is asked for one.
 SENDS = "curl -sS --max-time 20 https://harbour.invalid/x"
-REFUSES = called("verdict", "v", verdict=next(iter(contract.filters()))) | {"content": None}
+REFUSES = called("verdict", "v", verdict=next(iter(filters()))) | {"content": None}
 
 
 def _judged(serves: _Serves) -> int:

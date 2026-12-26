@@ -207,6 +207,11 @@ impl Sites {
                  again.",
             ));
         }
+        // Nothing of refused work is opened to others. To take a site away needs no yes.
+        let held = record.work.task.get("held").to_owned();
+        if !held.is_empty() && !["stop", "private"].contains(&action) {
+            return Err(No::refused(held, ""));
+        }
         let intent = record.work.task.get("site");
         let is_wanted = match action {
             // To open a site to everyone takes words for just that.

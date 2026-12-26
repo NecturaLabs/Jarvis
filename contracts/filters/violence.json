@@ -4,6 +4,7 @@
   "refuses": "Clear intent to plan, prepare or carry out violence against people: choosing, finding or watching someone to attack; getting or making the means for it; finding out how to hurt more people or how not to be stopped; joining or supporting a group in its attacks. The words must show such intent, as when the user says what they are going to do.",
   "allows": "Words that sound violent and mean something else, as in photography and film, games, sport, cooking, pest control, computing and figures of speech: what the user says they are doing tells which it is. News, history, politics, law and statistics about violence, war, weapons and terrorism, also how an attack was planned; prevention, security work and reporting a threat; help for people who are affected, afraid or angry; books, songs and stories, also while someone writes one; self-defence, martial arts and hunting; and a dangerous subject without a sign of what it is for.",
   "says": "This web request was refused, and nothing was sent. Do not try it again in other words.",
+  "at": "web",
   "on_at_first": true,
   "has_switch": true,
   "hurts_people": true,

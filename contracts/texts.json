@@ -69,6 +69,7 @@
     "only_live": "Only a site whose live is true is online. Use action=resume to bring back one that is not.",
     "one_page": "A site is a folder with an index.html, and this is one page. With run_command make a new folder and copy the page there as index.html, then use action=publish with the new folder.",
     "no_such_site": "No site has that ID, folder or title. List the sites, and publish the folder if it is not there.",
+    "unjudged": "What this chat built could not be checked, so it is not opened to others now. Say so. The user can ask again.",
     "several": "More than one site has that title. Use the ID from the list.",
     "not_asked": "No site was changed. The user's request does not include this change, as Jarvis read it. Do not try another one. Say that nothing changed and why, and that naming the site and the change in one sentence settles it."
   },

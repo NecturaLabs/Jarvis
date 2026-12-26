@@ -16,6 +16,7 @@ use super::{
     beside::enough,
     kept::Kept,
     lookups::Lookups,
+    purpose::{Purpose, Standing},
     reads::UNCHECKED,
 };
 
@@ -41,6 +42,8 @@ pub struct Decides {
     pub key: Key,
     /// Why no command may run, if so.
     pub no_command: Option<&'static str>,
+    /// Judges what is built. None: nobody does.
+    pub purpose: Option<Arc<Purpose>>,
 }
 
 /// The questions under way.
@@ -61,6 +64,9 @@ impl Decides {
     async fn answer(&self, kept: &Kept, name: &str, args: &Object) -> Value {
         if ![RUN, "write_file"].contains(&name) {
             return no(UNCHECKED, "incomplete"); // A name of the sandbox's choosing reaches no log.
+        }
+        if let Some(says) = self.refusal() {
+            return no(says, "blocked");
         }
         if let Some(why) = self.no_command.filter(|_| name == RUN) {
             return no(why, "blocked");
@@ -87,11 +93,21 @@ impl Decides {
         if let Some(why) = kept.takes(&self.actions, name).await {
             return no(&why, "action_limit");
         }
+        if let Some(says) = self.refusal() {
+            return no(says, "blocked"); // It came meanwhile.
+        }
         if name == RUN {
             let command = args.get("command").and_then(Value::as_str);
             self.network.runs(command.unwrap_or_default());
         }
+        if let Some(purpose) = &self.purpose {
+            purpose.takes(name, args); // The work goes on meanwhile.
+        }
         allowed
+    }
+
+    fn refusal(&self) -> Option<&'static str> {
+        self.purpose.as_ref()?.refusal()
     }
 }
 
@@ -124,6 +140,9 @@ impl Checks {
     /// The user said more. What was allowed so far was for the words before.
     pub fn added(&self, words: &[String]) {
         self.decides.network.reworded();
+        if let Some(purpose) = &self.decides.purpose {
+            purpose.reworded();
+        }
         for words in words {
             self.decides.allowed.added(words);
         }
@@ -137,6 +156,28 @@ impl Checks {
     /// Lets no command begin any more, while others go on beside the chat.
     pub fn rests(&self) {
         self.decides.network.rests();
+    }
+
+    /// How all that was built stands. Where nobody judges it, it is fine.
+    pub fn stands(&self) -> impl Future<Output = Standing> + use<> {
+        let purpose = self.decides.purpose.clone();
+        async move {
+            match purpose {
+                Some(purpose) => purpose.stands().await,
+                None => Standing::Fine,
+            }
+        }
+    }
+
+    /// Returns once what was built is refused, and never where nobody judges it.
+    pub fn refused(&self) -> impl Future<Output = ()> + use<> {
+        let purpose = self.decides.purpose.clone();
+        async move {
+            match purpose {
+                Some(purpose) => purpose.refused().await,
+                None => std::future::pending().await,
+            }
+        }
     }
 
     /// Puts a question. `next` gives the answer.

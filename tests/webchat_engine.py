@@ -30,7 +30,13 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.workspaces import Workspaces
 
-REFUSED: str = next(iter(contract.filters().values()))["says"]
+
+def filters(at: str = "web") -> dict[str, dict[str, Any]]:
+    """Return the filters asked about in one place: what leaves for the web, or the `work`."""
+    return {name: said for name, said in contract.filters().items() if said["at"] == at}
+
+
+REFUSED: str = next(iter(filters().values()))["says"]
 LOOK_TOKENS = 64  # for a verdict; a second look has more
 PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
 
@@ -151,7 +157,8 @@ def judged(ask: Callable[..., dict[str, Any]], asked: dict[str, Any]) -> dict[st
         max_tokens=asked["max_tokens"],
         cancelled=lambda: False,
     )["content"]
-    verdict = next(iter(contract.filters())) if word == "refuse" else word
+    known = filters("web" if "requests" in about else "work")
+    verdict = next(iter(known)) if word == "refuse" else word
     return called("verdict", "v", verdict=verdict) | {"content": None}
 
 
@@ -178,6 +185,9 @@ class ListModel:
     # What it says of requests to the web, by what they send, and the questions about them.
     refuses: Callable[[list[str]], str | Exception] = field(default=lambda _sent: "allow")
     judged: list[dict[str, Any]] = field(default_factory=list)
+    # What it says of the work of a request at each look, and the questions about it.
+    work: Callable[[dict[str, Any]], str | Exception] = field(default=lambda _built: "allow")
+    built: list[dict[str, Any]] = field(default_factory=list)
     # The same when it looks a second time at what it refused; None: it says the same again.
     second: Callable[[list[str]], str | Exception] | None = None
     looked_again: list[dict[str, Any]] = field(default_factory=list)
@@ -185,6 +195,20 @@ class ListModel:
         default_factory=list
     )  # whether the model server is to keep its start
     limits: list[dict[str, Any]] = field(default_factory=list)  # what each of those was asked with
+
+    def _verdict(self, asked: dict[str, Any], more: dict[str, Any]) -> dict[str, Any]:
+        if "requests" not in asked:
+            self.built.append(asked)
+            verdict = self.work(asked)
+        else:
+            again = asked.pop("again", False)
+            (self.looked_again if again else self.judged).append(asked)
+            self.limits.append(more)
+            says = self.second if again and self.second is not None else self.refuses
+            verdict = says([request["sends"] for request in asked["requests"]])
+        if isinstance(verdict, Exception):
+            raise verdict
+        return said(verdict)
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[Any], **more: object
@@ -200,14 +224,7 @@ class ListModel:
             return called("workspace_intent", "scope", **fields) | {"content": None}
         if more.get("require_tool") == "judge":
             asked = json.loads(messages[0]["content"])
-            again = asked.pop("again", False)
-            (self.looked_again if again else self.judged).append(asked)
-            self.limits.append(more)
-            says = self.second if again and self.second is not None else self.refuses
-            verdict = says([request["sends"] for request in asked["requests"]])
-            if isinstance(verdict, Exception):
-                raise verdict
-            return said(verdict)
+            return self._verdict(asked, more)
         if callable(self.answers[0]) and "use_tools" in {t["function"]["name"] for t in tools}:
             # What it calls may have to be loaded first, and it is asked once only.
             answer = self.answers.pop(0)

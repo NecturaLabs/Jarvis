@@ -23,6 +23,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and repairs come to those about design and security. A project's own `.jarvis/AGENTS.md` comes with the first of
   its files that a request reads or writes, as notes and not as your words
   ([ADR 0094](docs/adr/0094-one-set-of-tools-names-and-guides.md)).
+- Jarvis Web can judge what a request writes and runs in a workspace, and end one that builds malicious software. It is off
+  as it ships: `jarvisctl webchat filter malware on` switches it on. The work goes on meanwhile, and it never looks at the owner's
+  ([ADR 0095](docs/adr/0095-a-look-at-what-a-workspace-builds.md)).
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.
 - In the terminal client Jarvis can copy a file of any kind, up to 50 MB, from your computer to your files in Jarvis Web or

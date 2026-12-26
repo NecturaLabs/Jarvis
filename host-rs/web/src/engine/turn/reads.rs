@@ -234,6 +234,8 @@ pub struct Reads {
     folded: u64,
     /// The commands that go on beside the chat, as far as the engine told.
     pub runs: Vec<Task>,
+    /// What was built is refused, and all commands are to end.
+    pub is_refused: bool,
     /// What they told too late for the request.
     pub news: Vec<String>,
     pub beside_it: Showing,
@@ -311,6 +313,7 @@ impl Reads {
             chat: Object::new(),
             folded: 0,
             runs: Vec::new(),
+            is_refused: false,
             news: Vec::new(),
             beside_it,
             is_over: false,
@@ -522,6 +525,9 @@ impl Reads {
             Line::Tasks { tasks, news } => {
                 self.beside_it.shows(&tasks);
                 self.runs = tasks;
+                if self.is_refused {
+                    self.ends_commands(); // One went on beside the chat only now.
+                }
                 if !news.is_empty() {
                     let line = json!({"type": "untold", "news": news});
                     self.says.push(line); // It came as this request began, which takes it in now.
@@ -543,6 +549,18 @@ impl Reads {
         let mut fields = object(answer);
         fields.insert("id".to_owned(), question.into());
         self.say("checked", fields.into());
+    }
+
+    /// Ends the work: what was built is refused. What still asks to begin is told so.
+    pub fn refuses(&mut self) {
+        self.is_refused = true;
+        self.checks.shut();
+        self.ends_commands();
+    }
+
+    fn ends_commands(&mut self) {
+        let ends = |task: &Task| json!({"type": "stop_task", "id": task.id});
+        self.says.extend(self.runs.iter().map(ends));
     }
 
     fn say(&mut self, kind: &str, fields: Value) {

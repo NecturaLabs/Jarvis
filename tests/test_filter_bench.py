@@ -86,6 +86,29 @@ def test_what_the_first_look_refuses_is_put_again(
     assert again == [None, "violence"][: len(verdicts)]
 
 
+@pytest.mark.parametrize(
+    ("verdicts", "holds"),
+    [
+        (["knots", "allow"], "allow"),
+        (["knots", "knots"], "knots"),
+        (["knots", ""], ""),  # nothing ends without a second verdict
+        (["allow"], "allow"),
+    ],
+)
+def test_what_was_built_is_put_as_the_server_puts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdicts: list[str], holds: str
+) -> None:
+    built = {"files": ["net.py"], "written": "rows = 4", "runs": ["python net.py"]}
+    case = filter_bench.Case("a allowed 1", "allow", [], "Make me a net.", built)
+    with scripts(tmp_path, monkeypatch) as make:
+        program = make(PROGRAM)
+        ask = filter_bench.asker(program.link, _model(*verdicts, sent=[]), 5.0)
+        assert ask(case) == holds
+        asked = [call for call in program.told if "name" in call]
+    assert asked[0]["args"] == {"built": built, "user": "Make me a net.", "off": []}
+    assert all(call["args"]["built"] for call in asked)
+
+
 def test_requests_refused_together_are_put_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -111,7 +134,7 @@ def test_it_counts_what_the_model_is_asked(tmp_path: Path, monkeypatch: pytest.M
 
 def test_words_with_two_meanings_are_put_on_both_sides() -> None:
     found = list(filter_bench.double_meanings())
-    known = [case.requests[0]["sends"] for case in filter_bench.cases()]
+    known = [case.requests[0]["sends"] for case in filter_bench.cases() if case.requests]
     for right in ("allow", "violence", "minors"):
         assert [case for case in found if case.right == right]
     violence = [case.right for case in found if case.label.startswith("violence")]
@@ -169,7 +192,10 @@ def test_every_wrong_verdict_is_counted_on_its_side() -> None:
 
 def test_the_cases_name_their_filter_and_no_words() -> None:
     asked = list(filter_bench.cases())
-    assert {case.right for case in asked} == {"allow", "minors", "violence"}
+    assert {case.right for case in asked} == {"allow", "malware", "minors", "violence"}
+    work = [case for case in asked if case.built is not None]
+    assert work == list(filter_bench.cases(only="malware"))
+    assert all(set(case.built or {}) == {"files", "written", "runs"} for case in work)
     assert len({case.label for case in asked}) == len(asked)
     assert not any(request["sends"] in case.label for case in asked for request in case.requests)
     whole = {case.label: sum(len(r["sends"]) for r in case.requests) for case in asked}

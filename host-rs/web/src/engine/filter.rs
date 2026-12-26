@@ -158,6 +158,11 @@ pub fn leaving(name: &str, args: &Map<String, Value>, listed: &HashSet<String>) 
     Some(Leaving::new(&road.about_to, words))
 }
 
+/// Whether a tool reaches the web. One that nobody told of does.
+pub fn goes_out(name: &str) -> bool {
+    !ROADS.stay.contains(name)
+}
+
 /// Whether Python counts the value as nothing.
 pub fn is_nothing(value: &Value) -> bool {
     match value {

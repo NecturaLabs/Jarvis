@@ -12,7 +12,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, unbounded_channel};
 
 use super::{
     super::{
-        filter::{self, Judge, Leaving, Refusal, leaving},
+        filter::{self, Judge, Leaving, Refusal, goes_out, leaving},
         lines::ToolCall,
         tools::{Barred, Call, NoTools, Said, Tools, failed},
     },
@@ -22,6 +22,7 @@ use super::{
     heard::Unheard,
     kept::Kept,
     lookups::Lookups,
+    purpose::Purpose,
 };
 
 type Object = Map<String, Value>;
@@ -42,6 +43,14 @@ pub struct Ended {
     pub question: String,
     pub call: String,
     pub result: Object,
+}
+
+/// Who judges, if anybody does.
+pub struct Judges {
+    /// What goes to the web. None for the owner's own requests.
+    pub web: Option<Arc<Judge>>,
+    /// What is built.
+    pub work: Option<Arc<Purpose>>,
 }
 
 /// What a call needs to know of the request as it is now.
@@ -74,6 +83,8 @@ pub struct Beside {
     pub answers: UnboundedReceiver<(String, Option<Refusal>)>,
     /// Judges what goes to the web. None for the owner's own requests.
     checks: Option<filter::Checks>,
+    /// Judges what is built. None: nobody does.
+    purpose: Option<Arc<Purpose>>,
     /// Keeps `answers` open where nothing is judged.
     _judges: mpsc::UnboundedSender<(String, Option<Refusal>)>,
     /// What is downloaded here.
@@ -104,7 +115,7 @@ impl Beside {
     pub fn new(
         tools: Tools,
         said: UnboundedReceiver<Said>,
-        judge: Option<Arc<Judge>>,
+        judges_of: Judges,
         downloads: Downloading,
         lookups: Arc<Lookups>,
         actions: Arc<Actions>,
@@ -115,8 +126,11 @@ impl Beside {
             tools,
             said,
             answers,
-            checks: judge.map(|judge| filter::Checks::new(judge, judges.clone())),
+            checks: judges_of
+                .web
+                .map(|judge| filter::Checks::new(judge, judges.clone())),
             _judges: judges,
+            purpose: judges_of.work,
             downloads,
             is_unsure: false,
             lookups,
@@ -295,6 +309,13 @@ impl Beside {
 
     /// Why a tool may not run now. A yes to one that changes something takes a place.
     async fn barred(&self, name: &str) -> Option<Barred> {
+        let refusal = self.purpose.as_ref().and_then(|purpose| purpose.refusal());
+        if let Some(says) = refusal.filter(|_| self.tools.acts(name) || goes_out(name)) {
+            return Some(Barred {
+                text: says.to_owned(),
+                reason: "blocked",
+            });
+        }
         if let Some(text) = enough(&self.lookups, &self.kept, name).await {
             return Some(Barred {
                 text: text.to_owned(),

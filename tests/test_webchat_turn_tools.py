@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 from test_webchat_turn_program import NOTES, RUN, Asks, allows, asks_it, written
 from web_turn import AskedTurn
-from webchat_engine import called, said
+from webchat_engine import called, filters, said
 
 from jarvis import contract
 from jarvis.policy import Origin
@@ -159,7 +159,7 @@ def judged(*verdicts: str) -> list[dict[str, Any]]:
     return [{**called("verdict", "v", verdict=one), "content": None} for one in verdicts]
 
 
-REFUSES = next(iter(contract.filters()))
+REFUSES = next(iter(filters()))
 
 
 def test_calls_that_begin_together_wait_for_each_verdict(beside: Asks) -> None:

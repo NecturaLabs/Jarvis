@@ -179,6 +179,14 @@ impl Held {
                 let Ok(asked) = Judged::deserialize(call.args) else {
                     return Value::Null;
                 };
+                if let Some(built) = &asked.built {
+                    let filters = Filters::of_work(&asked.off);
+                    let again = asked.again.as_deref();
+                    let question = filters.map(|it| it.built(&built.told(), &asked.user, again));
+                    return question
+                        .flatten()
+                        .unwrap_or_else(|| json!({"too_long": true}));
+                }
                 let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
                 let filters = Filters::without(&asked.off);
                 let question = match &asked.again {
@@ -192,7 +200,12 @@ impl Held {
                 let Ok(said) = Answered::deserialize(call.args) else {
                     return Value::Null;
                 };
-                return match Filters::without(&said.off).verdict(&said.message) {
+                let filters = match said.built {
+                    true => Filters::of_work(&said.off),
+                    false => Some(Filters::without(&said.off)),
+                };
+                let verdict = filters.map_or(Verdict::Unjudged, |it| it.verdict(&said.message));
+                return match verdict {
                     Verdict::Allowed => json!({"allowed": true}),
                     Verdict::Refused { filter, says } => {
                         json!({"allowed": false, "filter": filter, "says": says})
@@ -254,14 +267,33 @@ impl Calculated {
     }
 }
 
-/// What is about to leave for the web, the user's newest words, and the filters that are off.
+/// What is about to leave for the web or what was built, the user's newest words, and the filters that are off.
 #[derive(Deserialize)]
 struct Judged {
+    #[serde(default)]
     requests: Vec<Leaving>,
+    built: Option<Built>,
     user: String,
     off: Vec<String>,
     /// The filter that refused them at the first look.
     again: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Built {
+    files: Vec<String>,
+    written: String,
+    runs: Vec<String>,
+}
+
+impl Built {
+    fn told(&self) -> jarvis_filter::Built<'_> {
+        jarvis_filter::Built {
+            files: &self.files,
+            written: &self.written,
+            runs: &self.runs,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -284,6 +316,9 @@ impl Leaving {
 struct Answered {
     message: Value,
     off: Vec<String>,
+    /// It was a question about what was built.
+    #[serde(default)]
+    built: bool,
 }
 
 /// The arguments of a call that has two steps.

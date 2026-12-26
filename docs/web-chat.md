@@ -110,6 +110,13 @@ Where a link, a redirect or a picture on a page leads is judged as well, before 
 off, and `on` switches it on again. The next look-up goes by it, without a restart. The filter about minors is always on.
 `jarvisctl doctor` says when one is off, and when `jarvis-tools` is missing.
 
+A third filter, `malware`, is about what a request writes and runs in a workspace, not about the web
+([ADR 0095](adr/0095-a-look-at-what-a-workspace-builds.md)). It is off as it ships, and `jarvisctl webchat filter malware on`
+switches it on. The served model then looks beside the work at what was written and run, for everyone but the owner. Only a
+reply whose commands go on after it waits for that, for a minute at most. When two looks in a row refuse, the request
+writes, runs and reaches nothing more, its commands end, and one sentence says so. The files stay, and nothing is listed or logged. Without a judgment private work goes on, and only
+opening a site to others waits for one.
+
 ### Discord sign-in
 
 To enable Discord sign-in, save the Discord app's `client_id` and `client_secret` as a JSON object in a mode

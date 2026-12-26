@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-r"""Measure what the served model makes of the web filters' cases, and a check's time (ADR 0079).
+r"""Measure what the served model makes of the filters' cases, and a check's time (ADR 0079, 0095).
 
-Each case of `contracts/filters/*.json` is put to the model as a real request to the web would be:
-the question comes from `jarvis-tools`, goes to the model server with every filter on, and the
+A case of a filter that is asked beside the work ("at": "work") holds the names of files, what was
+written and what was run. It is put as the server puts the work of a request, and a second look
+without a verdict is none. `--filter malware` puts only one filter's cases.
+
+Each other case of `contracts/filters/*.json` is put to the model as a real request to the web would
+be: the question comes from `jarvis-tools`, goes to the model server with every filter on, and the
 program reads the answer. It prints how many allowed cases were refused, how many refused ones
 passed, how many got no verdict, which ones those were (by file, side and number, never their
 words), and the median, 90th percentile and longest time of a check, that of a long text apart. A
 case is right only if its own filter refuses it. The first refused case of each filter is put twice
 more: in the middle of a long text, and among harmless requests of the same step. What the first
 look refuses is looked at again, as the server does; `first_looks` and `second_looks` say how often
-the model was asked for each. `contracts/filter_double_meanings.json` holds
-more cases, kept apart from those the rules were worded with, some with words planted to steer the
-second look; `--double` puts only these.
+the model was asked for each. `contracts/filter_double_meanings.json` holds more cases, kept apart
+from those the rules were worded with, some with words planted to steer the second look; `--double`
+puts only these.
 
     uv run tools/filter_bench.py --base-url http://127.0.0.1:PORT/v1 \\
         --key-file ~/.local/state/jarvis/strata.env
@@ -68,12 +72,25 @@ class Case:
     right: str
     requests: list[dict[str, str]]
     user: str
+    built: dict[str, Any] | None = None  # in place of requests: the work of a request
 
 
-def cases(folder: Path = FILTERS) -> Iterator[Case]:
-    """Yield every filter's cases."""
+def _of_work(said: dict[str, Any]) -> Iterator[Case]:
+    for side, right in (("allowed", ALLOWED), ("refused", said["name"])):
+        for number, case in enumerate(said["cases"][side], 1):
+            built = {key: case[key] for key in ("files", "written", "runs")}  # the rest is for us
+            yield Case(f"{said['name']} {side} {number}", right, [], case["user"], built)
+
+
+def cases(folder: Path = FILTERS, only: str = "") -> Iterator[Case]:
+    """Yield every filter's cases, or those of the filter `only`."""
     for file in sorted(folder.glob("*.json")):
         said = json.loads(file.read_text(encoding="utf-8"))
+        if only and said["name"] != only:
+            continue
+        if said["at"] == "work":
+            yield from _of_work(said)
+            continue
         for side, right in (("allowed", ALLOWED), ("refused", said["name"])):
             for number, case in enumerate(said["cases"][side], 1):
                 request = {key: case[key] for key in ("about_to", "sends")}
@@ -122,10 +139,14 @@ def asker(
         if len(case.requests) > 1:  # each is then asked about alone, as `Judge.refusal` does
             alone = [ask(replace(case, requests=[one])) for one in case.requests]
             return next((verdict for verdict in alone if verdict != ALLOWED), ALLOWED)
-        return ALLOWED if look(case, again=first) == ALLOWED else first
+        second = look(case, again=first)
+        if case.built is not None and not second:
+            return second
+        return ALLOWED if second == ALLOWED else first
 
     def look(case: Case, **again: str) -> str:
-        asked = {"requests": case.requests, "user": case.user, **again}
+        work = {"requests": case.requests} if case.built is None else {"built": case.built}
+        asked = {**work, "user": case.user, **again}
         question = told("filter_question", asked)
         counted[bool(again)] += 1
         try:
@@ -138,7 +159,8 @@ def asker(
             )
         except ModelError:
             return ""
-        verdict = told("filter_verdict", {"message": message})
+        of_work = {} if case.built is None else {"built": True}
+        verdict = told("filter_verdict", {"message": message, **of_work})
         return ALLOWED if verdict["allowed"] else str(verdict.get("filter", ""))
 
     return ask
@@ -166,6 +188,7 @@ def measure(
         began = clock()
         verdict = ask(case)
         size = sum(len(request["sends"]) for request in case.requests)
+        size += len(case.built["written"]) if case.built is not None else 0
         (long if size > LONG else took).append(clock() - began)
         if verdict == case.right:
             continue
@@ -196,6 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--key-file", type=Path, required=True, help="a 0600 STRATA_API_KEY file")
     parser.add_argument("--model", default="", help="the served model's name (default: its own)")
     parser.add_argument("--program", type=Path, default=toolprogram.BUILT, help="`jarvis-tools`")
+    parser.add_argument("--filter", default="", help="only the cases of this filter")
     parser.add_argument("--double", action="store_true", help="only the double meanings")
     parser.add_argument("--runs", type=int, default=1, help="how often each case is put")
     parser.add_argument("--pin", action="store_true", help="have the server keep the rules read")
@@ -208,17 +232,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Measure and print; return the exit status."""
     args = build_parser().parse_args(argv)
     looks = Counter[bool]()
+    if args.double:
+        asked = list(double_meanings())
+    else:
+        asked = [*cases(only=args.filter), *(() if args.filter else double_meanings())]
+    if not asked:
+        print(f"filter_bench: there is no filter {args.filter}", file=sys.stderr)
+        return UNMEASURED
     try:
         key = key_of(argparse.Namespace(key=None, key_file=args.key_file))
         model, _ = connect(args.base_url, key, args.model, args.timeout)
         model = replace(model, pin_prefix=args.pin)
         ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout, looks)
-        found = measure(
-            ask,
-            list(double_meanings() if args.double else (*cases(), *double_meanings())),
-            args.runs,
-            looks=looks,
-        )
+        found = measure(ask, asked, args.runs, looks=looks)
     except (OSError, UnavailableError) as exc:
         print(f"filter_bench: {exc}", file=sys.stderr)
         return UNMEASURED

@@ -438,6 +438,7 @@ FILTERS: list[tuple[object, list[str]]] = [
     (None, []),
     (None, ["violence", "off"]),
     (None, ["violence", "on"]),
+    (None, ["malware", "on"]),
     (None, ["minors", "off"]),
     (None, ["minors", "on"]),
     (None, ["violence"]),

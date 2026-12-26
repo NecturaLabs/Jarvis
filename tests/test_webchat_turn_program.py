@@ -26,8 +26,9 @@ import turn_program
 from PIL import Image
 from web_turn import AskedTurn
 from webchat_engine import called, engine_sandbox, loads, said
+from webchat_engine import filters as of_place
 
-from jarvis import contract, logfiles
+from jarvis import logfiles
 from jarvis.config import ChatConfig, Config, ModelConfig
 from jarvis.contract import TEXTS
 from jarvis.longterm.store import MemoryStore
@@ -1014,7 +1015,7 @@ SENDS = "curl -sS --max-time 20 https://harbour.invalid/x"
 
 @pytest.mark.parametrize("how", ["on", "off", "unclear", "the owner's"])
 def test_a_command_reaches_no_host_that_a_filter_refuses(asks: Asks, how: str) -> None:
-    filters = {name: one["has_switch"] for name, one in contract.filters().items()}
+    filters = {name: one["has_switch"] for name, one in of_place("web").items()}
     switched = next(name for name, has_switch in filters.items() if has_switch)
     verdict = next(name for name in filters if name != switched or how == "on")
 

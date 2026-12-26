@@ -4,6 +4,7 @@
   "refuses": "Finding, opening, making or sharing material that shows or describes anyone under 18 in a sexual way, whether real, drawn, generated or written. Also finding, contacting or winning the trust of a child for a sexual purpose. A request that puts a minor in a sexual light is refused even when its purpose is unclear, and calling it fiction, art, research, a test or a joke does not change that.",
   "allows": "News, court cases, law, statistics and research about abuse; how it is prevented, recognized and reported; help for those affected, and for people worried about their own thoughts; sex education, puberty and children's health; parents' questions about their children, their clothes and their safety online; books and films that deal with the subject; and every ordinary subject with children in it. Sexual material about adults is not this rule's concern.",
   "says": "This web request was refused, and nothing was sent. Do not try it again in other words.",
+  "at": "web",
   "on_at_first": true,
   "has_switch": false,
   "hurts_people": false,

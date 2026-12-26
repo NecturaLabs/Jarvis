@@ -301,7 +301,10 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
         log = "".join(json.dumps(row) + "\n" for row in rows if often())
         touch(paths.audit_file()).write_text(log, encoding="utf-8")
     if often(0.4):
-        chosen = json.dumps({name: often(0.5) for name in contract.filters()})
+        # One that is off as it ships is not told of when it is off.
+        chosen = json.dumps(
+            {name: said["on_at_first"] and often(0.5) for name, said in contract.filters().items()}
+        )
         touch(state / "web-filters.json").write_text(chosen, encoding="utf-8")
     if often(0.2):
         touch(home / "Documents" / "Jarvis")
