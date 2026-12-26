@@ -1,5 +1,5 @@
 #!/bin/sh
-# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/0b7cecfe1a376d2fb4fcf8b2d7528886213f4d94
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/7320a272c4f8c1d4c8fdf9736f07afbcae6da0ee
 set -eu
 umask 077
 case "$(uname -s):$(uname -m)" in
