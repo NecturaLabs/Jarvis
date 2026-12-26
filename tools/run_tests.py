@@ -79,11 +79,16 @@ class _RunConfig:
 
 
 def _discover_files(root: Path, requested: Sequence[str]) -> list[Path]:
+    """The files asked for, or all of them.
+
+    Raises:
+        ValueError: a file asked for is not there. Its tests would be left out unseen.
+    """
+    if missing := [name for name in requested if not (root / name).is_file()]:
+        raise ValueError(f"no such test file: {', '.join(missing)}")
     if requested:
-        files = [Path(p) for p in requested]
-    else:
-        files = sorted(p.relative_to(root) for p in (root / TESTS_DIR).glob("test_*.py"))
-    return [p for p in files if (root / p).is_file()]
+        return [Path(name) for name in requested]
+    return sorted(p.relative_to(root) for p in (root / TESTS_DIR).glob("test_*.py"))
 
 
 def _pieces(files: Sequence[Path]) -> list[Piece]:
@@ -308,7 +313,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         extra = extra[1:]
 
     root = Path.cwd()
-    files = _discover_files(root, args.files)
+    try:
+        files = _discover_files(root, args.files)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not files:
         print("run_tests: no test files matched.", file=sys.stderr)
         return PYTEST_EMPTY_EXIT
