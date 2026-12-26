@@ -53,6 +53,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # Keeps the built dependencies for the Host programs workflow. What is published is built from nothing
+      # kept: `lookup-only` never unpacks any.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: host-rs
+          shared-key: host-programs-rust-1.100.1
+          cache-bin: false
+          lookup-only: true
+
       - name: Install uv and Python
         run: |
           set -euo pipefail
