@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build the test archives only on the matching hosted runner.
-# verify.sh <target> [lint|client|crates|release]: one part, as each job of CI does, or all of them.
+# verify.sh <target> [lint|client|program|crates|release]: one part, as each job of CI does, or all of them.
 set -euo pipefail
 cd "$(dirname "$0")"
 target=${1:?supply the runner target triple}
 part=${2:-all}
 case ${part} in
-  all | lint | client | crates | release) ;;
+  all | lint | client | program | crates | release) ;;
   *)
     printf 'No such part: %s\n' "${part}" >&2
     exit 2
@@ -32,7 +32,11 @@ if runs lint; then
 fi
 # The client's own tests take as long as those of all other crates. A new crate is among the others.
 if runs client; then
-  cargo test --locked -p jarvis-rs --no-fail-fast --target "${target}" -- --test-threads=1
+  cargo test --locked -p jarvis-rs --bins --no-fail-fast --target "${target}" -- --test-threads=1
+fi
+# Those in cli-rs/tests, which start the client.
+if runs program; then
+  cargo test --locked -p jarvis-rs --test '*' --no-fail-fast --target "${target}" -- --test-threads=1
 fi
 if runs crates; then
   cargo test --locked --workspace --exclude jarvis-rs --no-fail-fast --target "${target}" -- --test-threads=1
