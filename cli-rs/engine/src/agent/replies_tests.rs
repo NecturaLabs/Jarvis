@@ -289,3 +289,51 @@ fn an_action_with_an_unknown_end_is_not_reported_as_done() {
     );
     assert_eq!(world.asked.borrow().len(), 3);
 }
+
+/// Words before the call once passed for the whole answer: the request ended with what was to come.
+#[test]
+fn a_call_that_was_written_as_text_goes_back_and_is_made() {
+    let call = "<tool_call>\n<function=write_file>\n<parameter=path>\nplan.md\n</parameter>\n</function>\n</tool_call>";
+    for (first, words) in [
+        (format!("I'll write the plan now.\n\n{call}"), true),
+        (call.to_owned(), false),
+    ] {
+        let write = json!({"path":"plan.md","mode":"create","content":"High tide at nine."});
+        let (mut rt, world) = chat(vec![
+            say(&first),
+            calls(&[("write_file", write)]),
+            say("The plan is in plan.md."),
+        ]);
+        rt.abilities.shown = true;
+        let said = rt
+            .turn(
+                "Write the plan",
+                &AtomicBool::new(false),
+                &mut person(|_| "once"),
+            )
+            .unwrap();
+        assert_eq!(said, "The plan is in plan.md.");
+        assert_eq!(world.ran.borrow().len(), 1);
+        let asked = world.asked.borrow();
+        let told = asked[1]["messages"].as_array().unwrap();
+        let note = told.last().unwrap()["content"].as_str().unwrap();
+        assert!(note.contains("did not run"), "{note}");
+        assert_eq!(
+            told[told.len() - 2]["content"] == "I'll write the plan now.",
+            words
+        );
+        // What came of it stays out of the chat.
+        assert!(!asked[2]["messages"].to_string().contains("did not run"));
+    }
+}
+
+#[test]
+fn a_call_that_is_shown_as_an_example_is_an_answer() {
+    let shown =
+        "It looks like this: `<tool_call>`.\n\n```xml\n<tool_call>\n<function=read_file>\n```";
+    assert_eq!(answer(vec![say(shown)], |_| {}), shown);
+    // Written as text again and again, the words before it are all there is.
+    let same = "Look at <tool_call> <function=read_file>";
+    let answers = vec![say(same), say(same), say(same), say(same)];
+    assert_eq!(answer(answers, |_| {}), "Look at");
+}

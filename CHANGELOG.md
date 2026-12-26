@@ -64,6 +64,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   recorded cases it found nothing, spent up to seven steps on it, and once took its own fix out of the files and wrote it again.
 - In the terminal client a check such as `cat notes/*.md` or `cd web && npm test` works at the first try. It ran without a shell, so it
   found no such file or program. A file that a command printed whole can be replaced without reading it again.
+- Jarvis no longer ends a request with what it is about to do. When the model wrote a call as text after a sentence, the call was cut
+  out and the sentence passed for the answer. A search that asks for more than three lines around a match shows three, where it was refused.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

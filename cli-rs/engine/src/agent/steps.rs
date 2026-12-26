@@ -108,6 +108,10 @@ fn claim_tries(abilities: &Abilities) -> u8 {
     tries_for(abilities.speaks || abilities.shown)
 }
 
+/// What the model reads after a call that it wrote as text. Its words alone would end the request
+/// with what was still to be done.
+const UNMADE: &str = "A call in it was written as text, so it did not run. Make it as a tool call now. An example of one belongs in code marks.";
+
 /// What the model reads after a call that the length limit cut.
 fn cut_call(own: Option<&str>) -> String {
     own.map_or_else(|| CUT_CALL.to_owned(), |own| format!("{REMINDER} {own}"))
@@ -729,6 +733,21 @@ impl<H: Host> Runtime<H> {
             let draft = self.worded(&text);
             if let Some(at) = rejected.take() {
                 messages.truncate(at);
+            }
+            // What a voice said has been heard, so there it stands.
+            if !speaks
+                && claims::has_unmade_call(&text)
+                && *corrections < claim_tries(&self.abilities)
+                && !last_step
+                && !state.over
+            {
+                *corrections += 1;
+                *rejected = Some(messages.len());
+                let [said, note] = second_try(&claims::spoken(&text), UNMADE);
+                messages.extend((said["content"] != "").then_some(said));
+                messages.push(note);
+                self.sent_back("claim");
+                return Ok(None);
             }
             match guard.review(&draft) {
                 Ok(words) => {

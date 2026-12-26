@@ -50,14 +50,13 @@ pub(super) fn visible(raw: &str, streaming: bool) -> String {
     unwrapped(without_markup(raw, streaming), streaming)
 }
 
-// Tool markup written as prose never ran. Code spans in a coding answer are literal.
-fn without_markup(raw: &str, streaming: bool) -> String {
-    let start = raw.trim_start().to_ascii_lowercase();
-    if streaming && !start.is_empty() && "[thinking]".starts_with(&start) {
-        return String::new(); // Wait until it is clear what this is.
-    }
-    let raw = pattern!(r"(?i)^\s*\[/?think(?:ing)?\]\s*").replace(raw, "");
-    let raw = raw.as_ref();
+/// Whether a call was written as text, so that it never ran.
+pub(crate) fn has_unmade_call(raw: &str) -> bool {
+    before_call(raw).1.is_some_and(|tag| !tag.starts_with("</"))
+}
+
+/// The words up to the first call that was written as text, without the thinking, and the tag of that call.
+fn before_call(raw: &str) -> (String, Option<&str>) {
     let tags = pattern!(r"(?i)</?(?:think(?:ing)?|tool_call|function(?:=[^>\s]*)?)\s*>");
     let mut words = String::new();
     let mut from = 0;
@@ -73,11 +72,26 @@ fn without_markup(raw: &str, streaming: bool) -> String {
             hidden = hidden.saturating_sub(1);
             from = tag.end();
         } else if hidden == 0 {
-            return own_words(words + &raw[from..tag.start()], streaming);
+            words.push_str(&raw[from..tag.start()]);
+            return (words, Some(tag.as_str()));
         }
     }
     if hidden == 0 {
         words.push_str(&raw[from..]);
+    }
+    (words, None)
+}
+
+// Tool markup written as prose never ran. Code spans in a coding answer are literal.
+fn without_markup(raw: &str, streaming: bool) -> String {
+    let start = raw.trim_start().to_ascii_lowercase();
+    if streaming && !start.is_empty() && "[thinking]".starts_with(&start) {
+        return String::new(); // Wait until it is clear what this is.
+    }
+    let raw = pattern!(r"(?i)^\s*\[/?think(?:ing)?\]\s*").replace(raw, "");
+    let (mut words, call) = before_call(&raw);
+    if call.is_some() {
+        return own_words(words, streaming);
     }
     if let Some(start) = words.rfind('<') {
         let tail = words[start..].to_ascii_lowercase();

@@ -22,6 +22,7 @@ mod spoken;
 mod tests;
 
 use deeds::claimed_deeds;
+pub(crate) use spoken::has_unmade_call;
 pub use spoken::spoken;
 use spoken::visible;
 
