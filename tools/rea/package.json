@@ -1,7 +1,7 @@
 {
   "private": true,
   "dependencies": {
-    "rea-agents": "7.1.0"
+    "rea-agents": "7.2.0"
   },
   "overrides": {
     "minimatch": "11.0.13"
