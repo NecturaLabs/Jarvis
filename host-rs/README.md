@@ -485,7 +485,7 @@ skipped, or fail with `JARVIS_NEEDS_SANDBOX`.
 The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs all of them: one job builds the programs, jobs side by side test
 them, and one compiles them on Arch. Its runs on `dev` keep the built dependencies that a branch starts from.
-Name a new test file in the step of its group there. The `Rust
+A step there that lists its test files needs a new one added. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.
 
 ## `kinds`: what a file is
