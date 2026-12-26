@@ -774,7 +774,7 @@ def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
 def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:
     script = (WORKFLOW_DIR.parents[1] / "cli-rs/verify.sh").read_text(encoding="utf-8")
     parts = re.findall(r"^if runs (\w+); then$", script, re.MULTILINE)
-    assert parts == ["lint", "client", "crates", "release"]
+    assert parts == ["lint", "client", "program", "crates", "release"]
     text = (WORKFLOW_DIR / "native-client.yml").read_text(encoding="utf-8")
     systems = [job for name, job in jobs(parse(text)).items() if name != "installer"]
     assert text.count(f"        part: [{', '.join(parts)}]\n") == len(systems)
@@ -785,8 +785,25 @@ def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:
     assert text.count("- uses: actions/upload-artifact@") == len(systems)
     assert text.count("        if: matrix.part == 'release'\n") == len(systems)
     # What one part leaves out is what the other tests.
-    assert "cargo test --locked -p jarvis-rs " in script
+    assert "cargo test --locked -p jarvis-rs --bins " in script
+    assert "cargo test --locked -p jarvis-rs --test '*' " in script
+    assert not (WORKFLOW_DIR.parents[1] / "cli-rs/src/lib.rs").exists()  # neither would test one
     assert "cargo test --locked --workspace --exclude jarvis-rs " in script
+
+
+def test_the_published_client_is_built_from_nothing_kept() -> None:
+    """Any job on `dev` can write a cache, so what users run is never linked from one."""
+    published = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
+    assert "rust-cache" not in published
+    assert "actions/cache" not in published
+
+
+def test_only_dev_or_a_run_by_hand_keeps_the_clients_built_dependencies() -> None:
+    checks = (WORKFLOW_DIR / "native-client.yml").read_text(encoding="utf-8")
+    kept = re.findall(r"^ +save-if: (.*)$", checks, re.MULTILINE)
+    by_ref = "(github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch')"
+    assert len(kept) == checks.count("rust-cache@")
+    assert set(kept) == {f"${{{{ matrix.part != 'program' && {by_ref} }}}}"}
 
 
 def test_web_client_builds_fetch_complete_history() -> None:
