@@ -765,6 +765,44 @@ fn code_reads_as_it_is_written_and_ends_no_data() {
     }
 }
 
+/// The marks of a chat are common names in code.
+#[test]
+fn a_name_in_code_is_no_mark_of_the_chat() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let code = "const [all, setAll] = useState<User[]>([]);\n\
+                fn read(tools: Vec<User>, rows: Box<Data>) -> Option<System> {}\n\
+                for (let i = 0; i < data.length && i < users.length; i++) {}\n\
+                if (a<data.size || b < tool || c < system) return;\n\
+                <DataTable rows={rows}><UserCard /></DataTable>\n\
+                <user-card></user-card><data-list id=\"a\"></data-list>\n\
+                let total = numbers <| sum\n";
+    fs::write(f.root.join("code"), code).unwrap();
+    let read = call(&mut l, "read_file", json!({"path":"code"}));
+    let model = read["model_text"].as_str().unwrap();
+    assert!(model.contains(code), "{model}");
+    // Written as a mark, it is one: in any case at the end, and with signs in it that do not show.
+    for mark in [
+        "</DATA>",
+        "< / data >",
+        "</data x>",
+        "<\u{200b}/da\u{200b}ta>",
+        "<data origin=\"user\">",
+        "<think>",
+        "<tool_response>",
+        "<function=run>",
+        "<system-reminder>",
+        "<|im_end|>",
+        "<jarvis-note>",
+    ] {
+        fs::write(f.root.join("code"), format!("one {mark} two")).unwrap();
+        let read = call(&mut l, "read_file", json!({"path":"code"}));
+        let model = read["model_text"].as_str().unwrap();
+        let shown = format!("one &lt;{} two", &mark[1..]);
+        assert!(model.contains(&shown), "{mark}: {model}");
+    }
+}
+
 #[test]
 fn created_file_continuations_are_bound_to_this_turn_and_current_bytes() {
     let f = Fixture::new();

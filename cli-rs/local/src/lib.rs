@@ -82,32 +82,54 @@ fn inert(text: &str) -> String {
 }
 
 /// Whether a text that begins with `<` could end the data it stands in or pass for a part of the chat.
+/// The names in such marks are common in code (`Vec<User>`, `i < data.length`), so it has to be a
+/// whole mark.
 pub(crate) fn forges(text: &str) -> bool {
-    const TAGS: [&str; 16] = [
+    const MARKS: [&str; 23] = [
         "data",
         "persisted-output",
         "heard",
         "tool",
+        "tool_call",
+        "tool_calls",
+        "tool_response",
         "function",
+        "function_call",
+        "function_calls",
+        "invoke",
         "parameter",
         "think",
+        "thinking",
         "reasoning",
         "system",
+        "system-reminder",
         "user",
         "assistant",
-        "jarvis",
         "start_of_turn",
         "end_of_turn",
         "bos",
         "eos",
     ];
-    let name = text[1..].trim_start();
-    let name = name.strip_prefix('/').unwrap_or(name).trim_start();
-    name.starts_with('|')
-        || TAGS.iter().any(|tag| {
-            let start = name.get(..tag.len());
-            start.is_some_and(|start| start.eq_ignore_ascii_case(tag))
-        })
+    // Without the characters that do not show, which could hide one.
+    let near: String = text[1..]
+        .chars()
+        .take(64)
+        .filter(|c| c.is_ascii() && (!c.is_ascii_control() || c.is_ascii_whitespace()))
+        .collect();
+    let mark = near.trim_start();
+    let end = mark.strip_prefix('/');
+    let mark = end.unwrap_or(mark).trim_start();
+    if let Some(special) = mark.strip_prefix('|') {
+        return special.starts_with(|c: char| c.is_ascii_alphanumeric());
+    }
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let (name, after) = mark.split_at(mark.find(|c| !part(c)).unwrap_or(mark.len()));
+    if end.is_some() {
+        return name.starts_with("jarvis") || MARKS.iter().any(|m| m.eq_ignore_ascii_case(name));
+    }
+    near.starts_with(name)
+        && (name.starts_with("jarvis") || MARKS.contains(&name))
+        && (after.is_empty() || after.starts_with([' ', '\t', '\r', '\n', '>', '=', '/']))
 }
 
 /// Text of a file or a command between the marks of data. Its brackets stay as they are, so that
