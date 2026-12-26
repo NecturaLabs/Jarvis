@@ -760,7 +760,7 @@ def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:
     text = (WORKFLOW_DIR / "native-client.yml").read_text(encoding="utf-8")
     systems = [job for name, job in jobs(parse(text)).items() if name != "installer"]
     assert text.count(f"        part: [{', '.join(parts)}]\n") == len(systems)
-    assert text.count("cli-rs/verify.sh") == text.count('-msvc "$PART"\n') + text.count(
+    assert text.count("run: bash cli-rs/verify.sh ") == text.count('-msvc "$PART"\n') + text.count(
         '-musl "$PART"\n'
     ) + text.count('-darwin "$PART"\n')
     # What one part leaves out is what the other tests.
