@@ -89,8 +89,9 @@ editor. A second installation must preserve the selected gateway and sign-in.
 
 The **Native client** workflow runs the [verification script](../../cli-rs/verify.sh) on x64 and ARM64 runners for
 Linux, macOS and Windows, and checks the Windows installer. It runs for each pull request and each push to `dev`
-that changes the client. Open the job for the affected target.
-Each job signs its manifests with a temporary key. GitHub keeps the test archives and manifests for seven days.
+that changes the client. Each target has four jobs: `lint`, `client` (the client's own tests), `crates` (those of
+the other crates) and `release`. Open the one that failed. `bash cli-rs/verify.sh <target> <part>` runs one part, and all of them without a part.
+The `release` job signs its manifests with a temporary key. GitHub keeps the test archives and manifests for seven days.
 Keep the archives out of the public installer.
 
 ## Verify the editor client
