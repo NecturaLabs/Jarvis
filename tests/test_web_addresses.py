@@ -6,6 +6,7 @@ The shared cases (`test_address_cases.py`) say which address is which. Here the 
 import json
 import logging
 import time
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -23,6 +24,7 @@ from jarvis.failures import audit_args
 from jarvis.hooks import Hooks, Steer
 from jarvis.operations import (
     Operation,
+    OperationError,
     OperationRefusedError,
     Registry,
     Result,
@@ -105,7 +107,10 @@ def _run(
 @pytest.mark.parametrize("tool", ["web_read", "see_pictures"])
 def test_an_address_with_a_key_is_asked_for(tool: str, *, outside: bool) -> None:
     net = Net()
-    _run(net.ops(), tool, url=MADE_UP, outside=outside)
+    # The page is words alone, which the tool for pictures says once it has read it.
+    says = pytest.raises(OperationError, match="shows no pictures")
+    with says if tool == "see_pictures" else nullcontext():
+        _run(net.ops(), tool, url=MADE_UP, outside=outside)
     assert net.sent == [MADE_UP]
 
 
@@ -285,6 +290,8 @@ def test_the_secret_of_an_address_is_in_no_log(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, url: str, secret: str
 ) -> None:
     caplog.set_level(logging.DEBUG)
+    # The web of this test is asked through it. `logsetup` keeps it from telling addresses, too.
+    caplog.set_level(logging.WARNING, logger="httpx")
     net = Net()
     web = net.ops()
     setup = _browser(tmp_path)
@@ -305,7 +312,8 @@ def test_the_secret_of_an_address_is_in_no_log(
     registry = Registry([*ops, no_action_operation()])
     Agent(model, registry, "system", audit, {}, clock=Clock()).handle("Look at herons.", Hooks())
     assert net.sent[0] == "https://birds.example/herons"
-    assert len(net.sent) > 1
+    # No address with a login is opened, and what was refused is in no log either.
+    assert (len(net.sent) > 1) is ("@" not in url)
     written = (tmp_path / "audit.jsonl").read_text()
     # The engine masks a repeated call before it is logged, and no secret is left to withhold.
     assert written.count('"sha256"') + written.count("[redacted]@") == 3
