@@ -122,10 +122,11 @@ def test_a_stand_in_answers_and_the_rest_runs(tmp_path: Path) -> None:
     require_sandbox()
     require_turn()
     asked: list[str] = []
-    twice = called("about_jarvis", "b")  # it runs, though the next one is only answered for
+    twice = called("time_now", "b")  # it runs, though the next one is only answered for
     twice["tool_calls"] += called("artifact_list", "a")["tool_calls"]
     twice["tool_calls"] += called("artifact_list", "a", path="x")["tool_calls"]
     answers = [
+        called("use_tools", groups=["artifacts"]),
         twice,
         called("write_file", content="no path"),
         called("run_command", command="echo tide > t.txt; exit 3"),
@@ -135,7 +136,7 @@ def test_a_stand_in_answers_and_the_rest_runs(tmp_path: Path) -> None:
 
     def stands(name: str, args: dict[str, Any]) -> Result | None:
         asked.append(name)
-        return None if name == "about_jarvis" else Result(f"None in {args}.", Origin.TOOL_STATUS)
+        return None if name == "time_now" else Result(f"None in {args}.", Origin.TOOL_STATUS)
 
     def chat(body: dict[str, Any], *, wanted: bool | str) -> dict[str, Any]:
         if wanted == "workspace_intent":
@@ -157,13 +158,13 @@ def test_a_stand_in_answers_and_the_rest_runs(tmp_path: Path) -> None:
     )
     # What failed is told in the steps, so the answer stands as it was given.
     assert reply == "Done."
-    assert sorted(asked) == ["about_jarvis", "artifact_list"]
-    assert "None in {}." in seen[1]
+    assert sorted(asked) == ["artifact_list", "time_now"]
+    assert "None in {}." in seen[2]
     assert TEXTS["request"]["no_such_tool"] not in seen[-1]
     assert sorted(told[:3], key=str) == [
-        ("about_jarvis", {}, True),
         ("artifact_list", {"path": "x"}, False),  # it takes no path
         ("artifact_list", {}, True),
+        ("time_now", {}, True),
     ]
     assert [(name, began) for name, _args, began in told[3:]] == [
         ("write_file", False),

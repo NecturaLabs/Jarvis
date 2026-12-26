@@ -147,10 +147,10 @@
     {"args": {"on": null}, "refused": "on must be true or false"}
   ],
   "offered": [
-    {"front": "voice", "channel": "voice", "off": [], "has": ["spotify_play", "weather", "pc_volume", "pc_watch", "stay_quiet", "sing", "use_tools", "no_action"], "lacks": ["todo_write", "show_image", "run_command", "site_manage"]},
+    {"front": "voice", "channel": "voice", "off": [], "has": ["spotify_play", "weather", "pc_volume", "pc_watch", "stay_quiet", "sing", "use_tools", "no_action"], "lacks": ["todo_write", "show_image", "run_command", "site_change"]},
     {"front": "ask", "channel": "voice", "off": ["routed", "spotify"], "has": ["weather", "pc_volume", "stay_quiet", "no_action"], "lacks": ["sing", "media_download", "use_tools", "spotify_play"]},
     {"front": "speech-test", "channel": "voice", "off": [], "has": ["pc_volume", "schedule_add"], "lacks": ["sing", "media_download"]},
-    {"front": "web", "channel": "chat", "off": ["coding_shell", "acts", "pdf"], "has": ["create_document", "site_manage", "run_command", "time_now", "browser_open", "read_file", "artifact_create"], "lacks": ["redact_pdf", "browser_act", "pc_volume", "schedule_add", "sing", "stop_command"]},
-    {"front": null, "channel": "chat", "off": [], "has": ["show_image", "media_download", "todo_write", "sing", "run_command"], "lacks": ["site_manage", "create_document", "stay_quiet"]}
+    {"front": "web", "channel": "chat", "off": ["coding_shell", "acts", "pdf"], "has": ["create_document", "site_change", "run_command", "time_now", "browser_open", "read_file", "artifact_create"], "lacks": ["redact_pdf", "browser_act", "pc_volume", "schedule_add", "sing", "stop_command"]},
+    {"front": null, "channel": "chat", "off": [], "has": ["show_image", "media_download", "todo_write", "sing", "run_command"], "lacks": ["site_change", "create_document", "stay_quiet"]}
   ]
 }

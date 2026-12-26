@@ -97,7 +97,6 @@ pub fn origin_gives_addresses(origin: &str) -> bool {
 pub fn known_as(name: &str) -> &str {
     match name {
         "list_files" => "list_dir",
-        "keep_instruction" => "remember",
         name => name,
     }
 }
@@ -399,14 +398,20 @@ mod tests {
         let folder = Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
         let file = folder.path().join("filters");
         let outside = Outside::new(Vec::new(), file.clone());
-        assert!(outside.off().is_empty());
+        let at_first = outside.off();
+        assert!(
+            !at_first
+                .iter()
+                .any(|name| ["violence", "minors"].contains(&name.as_str()))
+        );
         let filters = jarvis_filter::off(&object(json!({"violence": false, "minors": false})));
         let elsewhere = folder.path().join("elsewhere");
         std::fs::write(&elsewhere, json!({"violence": false}).to_string()).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
-        assert!(outside.off().is_empty());
+        assert_eq!(outside.off(), at_first);
         std::fs::rename(&elsewhere, &file).unwrap();
         assert_eq!(outside.off(), filters);
-        assert_eq!(filters.len(), 1, "one without a switch is never off");
+        let more = filters.iter().filter(|name| !at_first.contains(name));
+        assert!(more.eq(["violence"]), "one without a switch is never off");
     }
 }

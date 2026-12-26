@@ -163,7 +163,7 @@ def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
     (normal,) = payloads
     tools_list = cast("list[dict[str, dict[str, object]]]", normal["tools"])
     normal_tools = {str(t["function"]["name"]) for t in tools_list}
-    assert {"about_jarvis", "set_owner_details", "keep_instruction", "set_persona"} <= normal_tools
+    assert {"set_owner_details", "remember", "set_persona"} <= normal_tools
     assert not ({"os_skill", "read_jarvis_file", "forget_conversation"} & normal_tools)
     normal_system = cast("list[dict[str, str]]", normal["messages"])[0]["content"]
     assert "You run on the Jarvis server" in normal_system
@@ -171,7 +171,7 @@ def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
     assert "pc: How to answer questions about this PC" not in normal_system
     assert "os_skill" not in normal_system
     assert "read_jarvis_file" not in normal_system
-    assert "Before finalizing, run the project's check" in normal_system
+    assert "Code is done only when what the project has of tests" in normal_system
 
 
 @dataclass

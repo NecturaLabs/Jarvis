@@ -53,7 +53,6 @@ jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }
 jarvis-toolbox = { path = "../toolbox" }
 jarvis-tools-artifacts = { path = "../tools-artifacts" }
-jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-memory = { path = "../tools-memory" }
 jarvis-tools-pc = { path = "../tools-pc" }
 jarvis-tools-processes = { path = "../tools-processes" }

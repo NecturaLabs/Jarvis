@@ -1678,6 +1678,96 @@ fn preferences_are_confined_to_the_exact_trusted_project_and_client_config() {
     assert!(child.status().unwrap().success());
 }
 
+fn noted(f: &Fixture, tool: &str, args: Value) -> Value {
+    let mut l = f.local("yolo", false);
+    l.brings_notes();
+    l.begin_turn();
+    call(&mut l, tool, args)["project_notes"].clone()
+}
+
+#[test]
+fn the_first_file_brings_the_notes_nearest_to_it_once() {
+    let f = Fixture::new();
+    for (folder, text) in [
+        ("", "outer"),
+        ("app", "<app>"),
+        ("app/web/src", "<!-- empty -->"),
+    ] {
+        let folder = f.root.join(folder);
+        fs::create_dir_all(folder.join(".jarvis")).unwrap();
+        fs::write(folder.join(".jarvis/AGENTS.md"), text).unwrap();
+        fs::write(folder.join("code"), "old").unwrap();
+    }
+    let read = |path: &str| noted(&f, "read_file", json!({"path":path}));
+    let app = json!({"path":"app/.jarvis/AGENTS.md","text":"&lt;app&gt;"});
+    assert_eq!(read("app/web/src/code"), app);
+    assert_eq!(read("app/code"), app);
+    assert_eq!(read("code")["text"], "outer");
+    assert_eq!(read("app/gone"), Value::Null);
+    let written = json!({"path":"app/new/file","content":"x"});
+    assert_eq!(noted(&f, "write_file", written), app);
+    assert_eq!(noted(&f, "list_files", json!({"path":"app"})), Value::Null);
+
+    let mut l = f.local("yolo", false);
+    let code = || json!({"path":"app/code"});
+    assert_eq!(
+        call(&mut l, "read_file", code())["project_notes"],
+        Value::Null
+    );
+    l.brings_notes();
+    l.begin_turn();
+    assert_eq!(
+        call(&mut l, "read_file", json!({"path":"gone"}))["ok"],
+        false
+    );
+    assert_eq!(call(&mut l, "read_file", code())["project_notes"], app);
+    let next = call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(next["project_notes"], Value::Null);
+    l.begin_turn();
+    assert_eq!(call(&mut l, "read_file", code())["project_notes"], app);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_projects_notes_come_from_the_workspace_alone() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    fs::create_dir(f.other.join(".jarvis")).unwrap();
+    fs::write(f.other.join(".jarvis/AGENTS.md"), "secret").unwrap();
+    // Above the workspace nothing is looked for.
+    let above = f.root.parent().unwrap().join(".jarvis");
+    fs::create_dir(&above).unwrap();
+    fs::write(above.join("AGENTS.md"), "secret").unwrap();
+    fs::write(f.root.join("code"), "old").unwrap();
+    assert_eq!(noted(&f, "read_file", json!({"path":"code"})), Value::Null);
+
+    let outside = f.other.join(".jarvis");
+    let unread = |name: &str| json!({"path":format!("{name}/.jarvis/AGENTS.md"),"text":null});
+    let place = |name: &str| {
+        let folder = f.root.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("code"), "old").unwrap();
+        folder.join(".jarvis")
+    };
+    let read = |name: &str| noted(&f, "read_file", json!({"path":format!("{name}/code")}));
+    symlink(&outside, place("folder")).unwrap();
+    assert_eq!(read("folder"), unread("folder"));
+    let own = place("file");
+    fs::create_dir(&own).unwrap();
+    symlink(outside.join("AGENTS.md"), own.join("AGENTS.md")).unwrap();
+    assert_eq!(read("file"), unread("file"));
+    let own = place("other-name");
+    fs::create_dir(&own).unwrap();
+    fs::hard_link(outside.join("AGENTS.md"), own.join("AGENTS.md")).unwrap();
+    assert_eq!(read("other-name"), unread("other-name"));
+    let own = place("long");
+    fs::create_dir(&own).unwrap();
+    fs::write(own.join("AGENTS.md"), "x".repeat(8193)).unwrap();
+    assert_eq!(read("long"), unread("long"));
+    fs::write(own.join("AGENTS.md"), "x".repeat(8192)).unwrap();
+    assert_eq!(read("long")["text"], "x".repeat(8192));
+}
+
 #[cfg(unix)]
 #[test]
 fn shell_and_direct_approvals_cannot_be_redirected_after_refusal() {

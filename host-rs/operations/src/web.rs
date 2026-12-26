@@ -1,13 +1,10 @@
 //! The tools as Jarvis Web words them, and as the engine of its chats takes them.
 
-use std::sync::LazyLock;
-
 use jarvis_program::python::holds;
-use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    contract::{INDEX, elsewhere},
+    contract::{INDEX, Merged, elsewhere},
     operation::Operation,
     reading::{Given, filled},
 };
@@ -84,16 +81,19 @@ fn of_user(words: &str) -> String {
 pub fn catalogue(tools: &[Operation]) -> Value {
     let web = &INDEX.web;
     let is_there = |name: &str| tools.iter().any(|tool| tool.name == name);
+    let is_merged = |name: &String| web.merged.values().any(|one| one.of.contains(name));
     let asked = tools
         .iter()
-        .filter(|tool| !web.engine_has.contains(&tool.name));
+        .filter(|tool| !web.engine_has.contains(&tool.name) && !is_merged(&tool.name));
+    let merged = web.merged.iter();
+    let merged = merged.filter_map(|(name, one)| merged_definition(name, one, tools));
     let worded = web.takes_words_of.iter();
     let worded = worded.filter_map(|name| tools.iter().find(|tool| tool.name == *name));
     let worded = worded.map(|tool| (tool.name.clone(), Value::from(tool.description.as_str())));
     let without = web.engine_calls.iter().filter(|(name, _)| !is_there(name));
     let without = without.filter_map(|(_, own)| Some((own.as_str()?.to_owned(), true.into())));
     json!({
-        "tools": asked.map(definition).collect::<Vec<_>>(),
+        "tools": asked.map(definition).chain(merged).collect::<Vec<_>>(),
         "described": worded.collect::<Map<_, _>>(),
         "without": without.collect::<Map<_, _>>(),
     })
@@ -106,35 +106,78 @@ pub fn of_engine(tools: &[Operation]) -> Vec<&'static str> {
     calls.filter_map(|(_, own)| own.as_str()).collect()
 }
 
-/// One tool under the name that the engine has for it.
-fn definition(tool: &Operation) -> Value {
-    static OTHER_NAMES: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
-        let renamed = INDEX.web.renamed.iter();
-        let renamed = renamed.map(|(name, given)| {
-            let sent_to = Regex::new(&format!(r"\b{name}( for )")).expect("a tool's name");
-            (sent_to, format!("{given}$1"))
-        });
-        renamed.collect()
-    });
-    let mut description = tool.description.clone();
-    for (name, given) in &*OTHER_NAMES {
-        description = name.replace_all(&description, given).into_owned();
+/// Several tools that the model calls by one name: which of them is meant is in its arguments.
+fn merged_definition(name: &str, one: &Merged, tools: &[Operation]) -> Option<Value> {
+    let of: Vec<_> = tools
+        .iter()
+        .filter(|tool| one.of.contains(&tool.name))
+        .collect();
+    let first = of.first()?;
+    let parameters = filled(&one.parameters, &Given::new()).ok().flatten()?;
+    Some(json!({
+        "schema": {
+            "type": "function",
+            "function": {"name": name, "description": one.description, "parameters": parameters},
+        },
+        "group": group(name),
+        "effect": of.iter().any(|tool| tool.side_effect),
+        "targets": one.targets,
+        "verbatim": [],
+        "origin": origin(&first.name),
+        "concurrent": false,
+        "checked": false,
+    }))
+}
+
+/// The tool that a call of the engine means, with its arguments.
+pub fn meant(name: &str, args: &Value) -> (String, Value) {
+    if !INDEX.web.merged.contains_key(name) {
+        return (name.to_owned(), args.clone());
     }
-    let name = INDEX.web.renamed.get(&tool.name).unwrap_or(&tool.name);
-    let group = match tool.name.starts_with("browser_") {
-        true => "preview",
-        false => "core",
+    let forgets = args["action"] == "forget";
+    let takes: &[(&str, &str)] = match (args["kind"] == "fact", forgets) {
+        (true, true) => &[("id", "id")],
+        (true, false) => &[
+            ("text", "text"),
+            ("id", "replaces"),
+            ("topics", "topics"),
+            ("separate", "separate"),
+        ],
+        (false, true) => &[("id", "remove")],
+        (false, false) => &[("text", "note"), ("id", "remove")],
     };
+    let tool = match (args["kind"] == "fact", forgets) {
+        (true, true) => "memory_forget",
+        (true, false) => "memory_save",
+        (false, _) => "remember",
+    };
+    let given = takes.iter().filter_map(|(from, to)| {
+        let value = args.get(*from).filter(|value| !value.is_null())?;
+        Some(((*to).to_owned(), value.clone()))
+    });
+    (tool.to_owned(), Value::Object(given.collect()))
+}
+
+/// The group that the model has to load before a tool, by its name or what comes before its first `_`.
+fn group(tool: &str) -> &'static str {
+    let groups = &INDEX.web.groups;
+    let area = tool.split('_').next().unwrap_or(tool);
+    let known = groups.get(tool).or_else(|| groups.get(area));
+    known.map_or("core", String::as_str)
+}
+
+/// One tool as the engine takes it.
+fn definition(tool: &Operation) -> Value {
     json!({
         "schema": {
             "type": "function",
             "function": {
-                "name": name,
-                "description": description,
+                "name": tool.name,
+                "description": tool.description,
                 "parameters": tool.parameters,
             },
         },
-        "group": group,
+        "group": group(&tool.name),
         "effect": tool.side_effect,
         "targets": sorted(tool.target_arguments()),
         "verbatim": sorted(tool.verbatim.iter().map(String::as_str).collect()),

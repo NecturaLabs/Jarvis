@@ -83,7 +83,7 @@ class AboutOps:
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
-        return Result(self._ask("about_jarvis", {}, {"here": self._here()}), Origin.TOOL_STATUS)
+        return Result(self._ask("about_jarvis", {}, self._here()), Origin.TOOL_STATUS)
 
     def read(self, args: dict[str, Any]) -> Result:
         """Read one of Jarvis's own configuration files, or one section of it."""
@@ -161,7 +161,7 @@ class AboutOps:
         about = Operation.of(
             "about_jarvis",
             self.about,
-            {"web": False},
+            {},
         )
         readable = self.readable()
         if not readable:

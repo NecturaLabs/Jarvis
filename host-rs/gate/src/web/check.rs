@@ -114,7 +114,8 @@ pub fn did_something(actions: &Value) -> bool {
         || is_something(actions),
         |names| {
             let mut names = names.split(", ");
-            names.any(|name| !name.is_empty() && name != "site_manage")
+            // The last is of earlier versions.
+            names.any(|name| !["", "site_change", "site_manage"].contains(&name))
         },
     )
 }

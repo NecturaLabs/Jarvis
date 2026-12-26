@@ -1,0 +1,1 @@
+For diagnosis, review, explanation or plan alone, change nothing: run only commands that look or test. Run one-off scripts inline (python -c, sh -c, stdin) instead of creating temporary script files. Work tidily: follow the layout, naming and tools the project already has, put each file where its kind belongs, and add no files, packages or options the request does not need.

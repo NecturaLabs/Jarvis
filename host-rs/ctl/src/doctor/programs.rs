@@ -101,11 +101,13 @@ pub(super) fn answering(known: &Known) -> Part {
     part
 }
 
-/// Which web filter is off, and why none can judge. They run in the program of the tools.
+/// Which web filter was switched off, and why none can judge. They run in the program of the tools.
 fn filters(known: &Known, why: Option<&str>, part: &mut Part) {
     let chosen = chosen(&webchat::filters_file(&known.place));
-    for name in jarvis_filter::off(&chosen) {
-        part.note("filter_off", &[("name", &name)]);
+    let known = jarvis_filter::filters().iter();
+    // One that is off as it ships is nobody's choice.
+    for filter in known.filter(|filter| filter.on_at_first && !filter.is_on(&chosen)) {
+        part.note("filter_off", &[("name", &filter.name)]);
     }
     if let Some(why) = why {
         part.note("filter_none", &[("why", why)]);

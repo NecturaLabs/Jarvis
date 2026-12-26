@@ -1,0 +1,1 @@
+Before you call anything interactive done, use it the way its user would: check that each main action does the right thing, also a few seconds later, and test its rules with a short script. A clean build and a page that loads show neither.

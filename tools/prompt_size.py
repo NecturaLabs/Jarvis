@@ -112,7 +112,9 @@ class Sizes:
 
 def skill_lists(cfg: config.Config, channel: app.Channel, registry: Registry) -> str:
     """Return the prompt's lists of skills, as `app.system_prompt` puts them in."""
-    return guides_for(cfg).section(Prompt(channel, offered=frozenset(registry.names())))
+    offered = frozenset(registry.names())
+    reads = "read_skill" in offered
+    return guides_for(cfg).section(Prompt(channel, offered=offered, reads=reads))
 
 
 def _group_sizes(registry: Registry) -> tuple[GroupSize, ...]:

@@ -89,6 +89,5 @@ pub fn read(folder: &Path) -> (Vec<Guide>, Vec<String>) {
 
 /// Whether one of Jarvis's guides keeps its name.
 fn is_taken(name: &str) -> bool {
-    let may_be_replaced = FACTS.shipped.may_be_replaced.iter().any(|one| one == name);
-    !may_be_replaced && shipped::names().any(|shipped| shipped == name)
+    shipped::names().any(|shipped| shipped == name)
 }

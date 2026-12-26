@@ -33,6 +33,8 @@
   "step_label": {
     "workspace_download": ["write", "Downloading to Files"],
     "site_manage": ["other", "Managing site"],
+    "site_list": ["other", "Listing sites"],
+    "site_change": ["other", "Changing a site"],
     "web_search": ["search", "Searching the web"],
     "reddit_search": ["search", "Searching Reddit"],
     "image_search": ["search", "Searching for images"],
@@ -64,7 +66,7 @@
     "memory_save": ["memory", "Saving to memory"],
     "memory_search": ["memory", "Searching memory"],
     "memory_forget": ["memory", "Forgetting a memory"],
-    "remember": ["note", "Checking standing instructions"],
+    "remember": ["note", "Remembering"],
     "switch_model": ["mode", "Switching mode"]
   },
   "step_name": {
@@ -372,7 +374,7 @@
     "workspace_download",
     "write_file"
   ],
-  "web_contained": ["browser_act", "site_manage"],
+  "web_contained": ["browser_act", "site_change"],
   "web_checks": ["browser_act", "browser_preview", "browser_screenshot", "run_command"],
   "web_transient": ["browser_act", "no_action", "switch_model", "think_harder", "todo_write"],
   "agent_format_on": ["1", "true", "yes", "on"]

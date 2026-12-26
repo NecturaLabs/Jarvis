@@ -13,11 +13,9 @@ pub static FACTS: LazyLock<Facts> = LazyLock::new(|| {
 #[derive(Deserialize)]
 pub struct Facts {
     pub limits: Limits,
-    pub shipped: Shipped,
     pub omarchy: Omarchy,
     /// Jarvis's own words about a plugin's guide that is not meant for it as written, by its name.
     pub caveats: HashMap<String, String>,
-    pub web: Web,
     said: HashMap<String, HashMap<String, String>>,
 }
 
@@ -87,13 +85,6 @@ pub struct Part {
 }
 
 #[derive(Deserialize)]
-pub struct Shipped {
-    pub web_only: Vec<String>,
-    /// The user's own guide may have one of these names.
-    pub may_be_replaced: Vec<String>,
-}
-
-#[derive(Deserialize)]
 pub struct Omarchy {
     pub root: PathBuf,
     pub file: String,
@@ -103,13 +94,6 @@ pub struct Omarchy {
     pub notes: HashMap<String, String>,
     pub note: String,
     pub short_note: String,
-}
-
-#[derive(Deserialize)]
-pub struct Web {
-    pub purposes: HashMap<String, String>,
-    /// The guide to research on the web, which is another one there.
-    pub research: String,
 }
 
 /// One of the texts that Python says as well.

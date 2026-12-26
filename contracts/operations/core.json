@@ -97,12 +97,6 @@
         },
         "additionalProperties": false
       },
-      "web": {
-        "description": "Save lasting instructions about how to respond. Copy the user's instruction verbatim. Remove by latest note number only on request or replacement. Facts go to memory_save.",
-        "arguments": {
-          "note": "Use the exact standing instruction from the user. Do not paraphrase."
-        }
-      },
       "prepares": true,
       "hashed": ["drops", "note"],
       "audit_text": false,
@@ -139,9 +133,6 @@
         "required": ["text"],
         "additionalProperties": false
       },
-      "web": {
-        "description": "Save one lasting user-provided fact, even in passing. Never store secrets, passing moods or duplicates. Correct via replaces. Use remember for preferences."
-      },
       "prepares": true,
       "hashed": ["had", "text", "topics", "was"],
       "audit_text": false,
@@ -173,9 +164,6 @@
         "properties": {"id": {"type": "integer", "minimum": 1}},
         "required": ["id"],
         "additionalProperties": false
-      },
-      "web": {
-        "description": "Permanently delete by number only on request. Correct with memory_save."
       },
       "prepares": true,
       "hashed": ["had", "was"],
@@ -246,7 +234,7 @@
     },
     "think_harder": {
       "description": "Call this alone, without other tools in the same reply, when the request needs careful thought to get right: several steps to plan, something to work out or compare, or a try in this request that failed. You then work the request out again, thinking first. Never for a simple, short or misheard request: read it as most likely meant. Thinking makes the answer slower.",
-      "offered": {"when": ["raises"], "always": true},
+      "offered": {"not_to": ["web"], "when": ["raises"], "always": true},
       "parameters": {
         "type": "object",
         "properties": {
@@ -260,10 +248,6 @@
         "additionalProperties": false
       },
       "summary": "think at {effort|a higher} effort",
-      "web": {
-        "description": "Call alone to reconsider a complex or failed task. Higher effort is slower. Avoid for simple requests.",
-        "brief": true
-      },
       "side_effect": false,
       "contained": true
     },
@@ -301,7 +285,7 @@
     },
     "read_skill": {
       "description": "Read the instructions for a kind of task (see Skills in your instructions) before doing it, once per request. A long one is read in parts.",
-      "offered": {"when": ["skills"]},
+      "offered": {"not_to": ["web"], "when": ["skills"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -317,9 +301,6 @@
         "additionalProperties": false
       },
       "summary": "read the {name} instructions",
-      "web": {
-        "description": "Read one matching skill. Batch independent reads, then wait for the text before working."
-      },
       "side_effect": false,
       "contained": true
     },

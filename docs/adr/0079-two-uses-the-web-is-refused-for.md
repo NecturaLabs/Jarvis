@@ -36,7 +36,7 @@ conversation. [Qwen3Guard](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (Apa
 none for minors. None was tried here.
 
 **A filter is one file** in `contracts/filters/`: its name, what it refuses, what stays allowed, the sentence said on a
-refusal, whether it is on at first, whether it has a switch, whether it is about people being hurt, and its cases. Adding one is adding a file. A test holds
+refusal, where it is asked (`at`, see [ADR 0095](0095-a-look-at-what-a-workspace-builds.md)), whether it is on at first, whether it has a switch, whether it is about people being hurt, and its cases. Adding one is adding a file. A test holds
 every file of the folder to its form.
 
 **One question for all filters that are on.** `host-rs/filter` writes it and reads the answer. The model gets what the

@@ -15,6 +15,7 @@ mod kept;
 pub mod links;
 mod lookups;
 mod made;
+mod purpose;
 mod reads;
 mod resumed;
 pub mod start;
@@ -30,6 +31,7 @@ use std::{
 
 use anyhow::Context as _;
 use jarvis_engine::agent::news_of;
+use jarvis_filter::Filters;
 use jarvis_gate::web::check::{Message, did_something};
 use jarvis_program::log::{Event as Log, Level};
 use jarvis_records::actions;
@@ -50,7 +52,7 @@ pub use videos::Videos;
 use self::{
     actions::Actions,
     allowed::{Allowed, Given},
-    beside::Beside,
+    beside::{Beside, Judges},
     checks::{Checks, Decides},
     download::{Done, Downloading, Downloads},
     events::Events,
@@ -58,6 +60,7 @@ use self::{
     kept::Kept,
     links::Links,
     lookups::Lookups,
+    purpose::{Purpose, Standing},
     reads::{Finished, Reads, With},
     start::Start,
     videos::Watched,
@@ -67,7 +70,7 @@ use super::{
     chat::{self, Exchange},
     childlog::{ChildLog, Speaker},
     described::Described,
-    filter::{Judge, Refusal},
+    filter::{Judge, Refusal, Request as _},
     meter::{Clock, Meters},
     model::Client,
     network::Network,
@@ -87,12 +90,18 @@ const INTERRUPTED: &str = jarvis_contracts::TEXTS
     .at("service")
     .at("interrupted")
     .words();
+/// How long commands that go on after a request wait to be looked at.
+const LAST_LOOK: Duration = Duration::from_secs(60);
+const UNJUDGED: &str = jarvis_contracts::TEXTS
+    .at("site_check")
+    .at("unjudged")
+    .words();
 const UNREAD_PICTURES: &str = jarvis_contracts::TEXTS
     .at("request")
     .at("unread_pictures")
     .words();
 /// Which checkpoints are this engine's.
-const CHECKPOINT: u64 = 3;
+const CHECKPOINT: u64 = 4;
 /// How long a command may go on beside the chat: the owner's, and a tester's.
 const OWNER_S: u64 = 4 * 3600;
 const TESTER_S: u64 = 3600;
@@ -173,7 +182,9 @@ impl TurnAsked {
         let folded = folded.unwrap_or(0);
         let from = usize::try_from(folded).unwrap_or(usize::MAX);
         let unfolded = self.history.get(from..).unwrap_or_default();
-        let chat = chat::data(unfolded, self.summary.as_ref(), &self.known)?;
+        let mut chat = chat::data(unfolded, self.summary.as_ref(), &self.known)?;
+        // The engine keeps which groups of tools it loaded only for a chat that has a list of them.
+        chat.entry("groups").or_insert_with(|| json!([]));
         Ok((chat, folded))
     }
 }
@@ -384,11 +395,26 @@ struct Asked {
     allowed: Arc<Allowed>,
     /// None: nobody judges where the owner's own requests go.
     judge: Option<Arc<Judge>>,
+    /// None: nobody judges what is built.
+    purpose: Option<Arc<Purpose>>,
 }
 
 impl Answers for Asked {
     fn scope(&self) -> Later<'_, (String, Object)> {
-        Box::pin(self.allowed.scope())
+        Box::pin(async move {
+            let (label, mut read) = self.allowed.scope().await;
+            let stands = match &self.purpose {
+                Some(purpose) => purpose.stands().await,
+                None => Standing::Fine,
+            };
+            // Why nothing of the work is opened to others now.
+            match stands {
+                Standing::Fine => None,
+                Standing::Refused(says) => read.insert("held".to_owned(), says.into()),
+                Standing::Unjudged => read.insert("held".to_owned(), UNJUDGED.into()),
+            };
+            (label, read)
+        })
     }
 
     fn follow(&self, addresses: Vec<String>) -> Later<'_, Vec<String>> {
@@ -644,6 +670,9 @@ impl<'a> Run<'a> {
         // The web is the owner's own: nobody judges where their requests go.
         let judge = Judge::new(calls.clone(), outside.clone());
         let judge = (!asked.is_owner).then(|| Arc::new(judge));
+        // The computer is the owner's, and so is what is built on it.
+        let filters = Filters::of_work(&outside.off()).filter(|_| !asked.is_owner);
+        let purpose = filters.map(|it| Purpose::new(calls.clone(), outside.clone(), it));
         let profile = asked.profile.file_name().unwrap_or_default();
         let key = (
             profile.to_string_lossy().into_owned(),
@@ -682,6 +711,7 @@ impl<'a> Run<'a> {
             no_command: sees.no_command(),
             rooms: server.rooms.clone(),
             key: key.clone(),
+            purpose: purpose.clone(),
         };
         let checks = Checks::new(checks, kept.clone());
         let speaker = Speaker {
@@ -733,6 +763,7 @@ impl<'a> Run<'a> {
         let answers = Asked {
             allowed,
             judge: judge.clone(),
+            purpose: purpose.clone(),
         };
         let apps = stays.prepared.shared.path().join(APPS);
         let starts = server.programs.tools(asked, apps, tools_say);
@@ -740,7 +771,10 @@ impl<'a> Run<'a> {
         let beside = Beside::new(
             tools,
             tools_said,
-            judge,
+            Judges {
+                web: judge,
+                work: purpose.clone(),
+            },
             downloads,
             lookups,
             actions,
@@ -781,7 +815,8 @@ impl<'a> Run<'a> {
         };
         let said = self.talk(&mut talk, window).await;
         // Only an engine that said how the request ended knows what goes on.
-        let goes_on = talk.reads.is_over() && !talk.reads.runs.is_empty();
+        let goes_on =
+            talk.reads.is_over() && !talk.reads.runs.is_empty() && !talk.is_refused().await;
         if goes_on {
             talk.reads.checks.rests();
         } else {
@@ -809,7 +844,13 @@ impl<'a> Run<'a> {
         (self.memory, self.summary, self.known) = (reply.memory, reply.summary, reply.known);
         self.links = Some(reply.links);
         let reply = reply.kept;
-        let replied = said?;
+        let mut replied = said?;
+        // The user hears of it, whatever the model made of it.
+        if let Some(says) = purpose.and_then(|purpose| purpose.refusal())
+            && !replied.text.contains(says)
+        {
+            replied.text = format!("{}\n\n{says}", replied.text).trim().to_owned();
+        }
         reply.replied(&replied.text, began.elapsed()).await;
         Ok(replied)
     }
@@ -908,6 +949,8 @@ enum Heard {
     Watched(Value),
     Tools(Said),
     Fetched(Done),
+    /// What was built is refused.
+    Refused,
 }
 
 /// The next of them. Whoever stops waiting for it loses nothing.
@@ -916,8 +959,10 @@ async fn hears(
     model: &mut mpsc::UnboundedReceiver<calls::Told>,
     waits: &mut mpsc::UnboundedReceiver<Option<usize>>,
 ) -> Heard {
+    let (refused, is_told) = (reads.checks.refused(), reads.is_refused);
     tokio::select! {
         biased;
+        () = refused, if !is_told => Heard::Refused,
         Some(told) = model.recv() => Heard::Model(told),
         Some(ahead) = waits.recv() => Heard::Waits(ahead),
         Some((question, answer)) = reads.checks.next() => Heard::Check(question, answer),
@@ -960,6 +1005,23 @@ impl Talk<'_> {
         {
             self.leaves
                 .get_or_insert_with(|| Instant::now() + LAST_WORDS);
+        }
+    }
+
+    /// Whether what was built is refused, once all of it was looked at: commands go on for hours after the
+    /// request, where nobody looks at them. Without an answer they go on.
+    async fn is_refused(&mut self) -> bool {
+        let stands = self.reads.checks.stands();
+        tokio::pin!(stands);
+        let late = tokio::time::sleep(LAST_LOOK);
+        tokio::pin!(late);
+        loop {
+            tokio::select! {
+                stands = &mut stands => return matches!(stands, Standing::Refused(_)),
+                () = &mut late => return false,
+                // What a look used of the model counts as well.
+                Some(told) = self.model_said.recv() => drop(self.reads.answered(told).await),
+            }
         }
     }
 
@@ -1034,6 +1096,7 @@ impl Talk<'_> {
             Heard::Watched(answer) => self.reads.beside.tools.watched(answer),
             Heard::Tools(said) => finished = self.reads.tools_said(said).await?,
             Heard::Fetched(done) => self.reads.fetched(done).await?,
+            Heard::Refused => self.reads.refuses(),
         }
         self.says().await;
         Ok(finished)

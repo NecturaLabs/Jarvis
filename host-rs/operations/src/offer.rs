@@ -121,6 +121,10 @@ impl<'a> Ask<'a> {
             .flatten()
             .filter(|(_, class)| *class == "deny");
         ask.off.extend(denied.map(|(name, _)| name.clone()));
+        let former = INDEX.classes.former.iter();
+        let former = former.filter(|(name, _)| ask.off.contains(*name));
+        let now: Vec<_> = former.flat_map(|(_, now)| now.clone()).collect();
+        ask.off.extend(now);
         if coding {
             let off = settings["coding"]["tools_off"]
                 .as_array()

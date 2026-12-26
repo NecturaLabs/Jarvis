@@ -48,7 +48,11 @@ const EVERYTHING: &str = "[shell]\nenabled = true\n[coding.shell]\nenabled = tru
 #[test]
 fn every_definition_can_be_filled_in() {
     let settings = settings(EVERYTHING);
-    let there = there(Shelf::of_web());
+    let guide = json!({"name": "mine", "requires": [], "frame": 0});
+    let there = there(Shelf {
+        guides: vec![serde_json::from_value(guide).unwrap()],
+        ..Shelf::default()
+    });
     let mut seen = std::collections::BTreeSet::new();
     for coding in [false, true] {
         let chat = Ask::of_channel(Channel::Chat, coding, &settings, &there);
@@ -99,7 +103,7 @@ fn a_tool_that_is_switched_off_is_not_offered_and_leaves_its_group() {
 #[test]
 fn every_tool_can_be_switched_off_for_every_front() {
     let base = settings(EVERYTHING);
-    let there = there(Shelf::of_web());
+    let there = there(Shelf::default());
     let mut seen = 0;
     for (front, coding) in FRONTS.into_iter().flat_map(|it| [(it, false), (it, true)]) {
         let names = |settings: &Map<String, Value>| {
@@ -127,7 +131,7 @@ fn every_tool_can_be_switched_off_for_every_front() {
 #[test]
 fn the_view_of_a_channel_has_what_its_fronts_have() {
     let settings = settings(EVERYTHING);
-    let there = there(Shelf::of_web());
+    let there = there(Shelf::default());
     let ask = Ask::of_channel(Channel::Chat, true, &settings, &there);
     let names: Vec<_> = offered(&ask)
         .unwrap()
@@ -137,21 +141,30 @@ fn the_view_of_a_channel_has_what_its_fronts_have() {
     for name in ["run_command", "sing", "todo_write", "show_image"] {
         assert!(names.contains(&name.to_owned()), "{name}");
     }
-    assert!(!names.contains(&"site_manage".to_owned()));
+    assert!(!names.contains(&"site_change".to_owned()));
 }
 
 #[test]
 fn the_web_words_a_tool_for_its_user_and_names_it_as_the_engine_does() {
     let settings = settings("");
-    let there = there(Shelf::of_web());
+    let there = there(Shelf::default());
     let tools = offered(&Ask::of(Front::Web, false, &settings, &there)).unwrap();
     let said = catalogue(&tools);
     let names = said["tools"].as_array().unwrap().iter();
     let names: Vec<_> = names
         .map(|tool| tool["schema"]["function"]["name"].clone())
         .collect();
-    assert!(names.contains(&json!("keep_instruction")));
-    for own in ["remember", "run_command", "read_file", "no_action"] {
+    assert!(names.contains(&json!("remember")));
+    for own in [
+        "memory_save",
+        "memory_forget",
+        "read_skill",
+        "think_harder",
+        "about_jarvis",
+        "run_command",
+        "read_file",
+        "no_action",
+    ] {
         assert!(!names.contains(&json!(own)), "{own}");
     }
     // What changes the user's own workspace alone is held to no rule on whose words named it.
@@ -160,11 +173,28 @@ fn the_web_words_a_tool_for_its_user_and_names_it_as_the_engine_does() {
         let tool = tools.find(|tool| tool["schema"]["function"]["name"] == name);
         tool.unwrap_or_else(|| panic!("{name}"))["checked"] == true
     };
-    for name in ["artifact_update", "create_document", "site_manage"] {
+    for name in ["artifact_update", "create_document", "site_change"] {
         assert!(is_checked(name), "{name}");
     }
-    for name in ["keep_instruction", "web_search"] {
+    for name in ["remember", "web_search"] {
         assert!(!is_checked(name), "{name}");
+    }
+    let group = |name: &str| {
+        let mut tools = said["tools"].as_array().unwrap().iter();
+        let tool = tools.find(|tool| tool["schema"]["function"]["name"] == name);
+        tool.unwrap_or_else(|| panic!("{name}"))["group"].clone()
+    };
+    for (name, of) in [
+        ("remember", "core"),
+        ("web_search", "core"),
+        ("browser_open", "core"),
+        ("browser_preview", "preview"),
+        ("site_list", "sites"),
+        ("artifact_create", "artifacts"),
+        ("redact_docx", "documents"),
+        ("image_search", "pictures"),
+    ] {
+        assert_eq!(group(name), of, "{name}");
     }
     assert!(
         said["described"]["run_command"]

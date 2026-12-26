@@ -93,14 +93,7 @@ class _Skills:
     @staticmethod
     def shipped() -> tuple[Skill, ...]:
         """Return Jarvis's own guides, by name."""
-        found = read(_EMPTY)
-        every = {skill.name: skill for skill in (*found.web, *found.desktop)}
-        return tuple(every[name] for name in sorted(every))
-
-    @staticmethod
-    def of_web() -> tuple[Skill, ...]:
-        """Return the guides that Jarvis Web may read."""
-        return read(_EMPTY).web
+        return tuple(sorted(read(_EMPTY).desktop, key=lambda skill: skill.name))
 
     @staticmethod
     def available(

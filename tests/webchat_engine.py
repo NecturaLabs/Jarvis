@@ -18,6 +18,7 @@ from turn_program import WEB, RustEngine, require_turn
 from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.operationdata import INDEX
 from jarvis_host.enginelink import BUILT, problem
 from jarvis_host.reader.pages import BWRAP
 from jarvis_host.webchat import program as web
@@ -29,7 +30,13 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.workspaces import Workspaces
 
-REFUSED: str = next(iter(contract.filters().values()))["says"]
+
+def filters(at: str = "web") -> dict[str, dict[str, Any]]:
+    """Return the filters asked about in one place: what leaves for the web, or the `work`."""
+    return {name: said for name, said in contract.filters().items() if said["at"] == at}
+
+
+REFUSED: str = next(iter(filters().values()))["says"]
 LOOK_TOKENS = 64  # for a verdict; a second look has more
 PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
 
@@ -100,6 +107,42 @@ def called(name: str, key: str = "", **args: object) -> dict[str, Any]:
     }
 
 
+def loads(tools: object, answers: list[Any]) -> dict[str, Any] | None:
+    """Have the model load the groups its next answer needs, as its instructions say it has to.
+
+    None: the engine offers all that the answer calls, or has no such tool to load.
+    """
+    offered = {tool["function"]["name"]: tool for tool in cast("list[dict[str, Any]]", tools or [])}
+    if "use_tools" not in offered or not answers or not isinstance(answers[0], dict):
+        return None
+    properties = offered["use_tools"]["function"]["parameters"]["properties"]
+    known = cast("dict[str, str]", INDEX["web"]["groups"])
+    calls = [
+        call["function"]["name"]
+        for answer in answers
+        if isinstance(answer, dict)
+        for call in answer.get("tool_calls") or []
+    ]
+    first = {call["function"]["name"] for call in answers[0].get("tool_calls") or []}
+    if first <= offered.keys():
+        return None
+
+    def group(name: str) -> str | None:
+        return known.get(name) or known.get(name.partition("_")[0])
+
+    there = {group(name) for name in offered}  # What is there now is not loaded again.
+    can_load = cast("list[str]", properties["groups"]["items"]["enum"])
+    wanted = {group(name) for name in calls} - there
+    groups = [name for name in sorted(can_load) if name in wanted]
+    return called("use_tools", groups=groups) if groups else None
+
+
+def tool_results(messages: list[dict[str, Any]]) -> list[str]:
+    """Return what the tools gave, without the answers to the loading of tools by `loads`."""
+    given = [m["content"] for m in messages if m["role"] == "tool"]
+    return [text for text in given if text != "Loading tools."]
+
+
 def judged(ask: Callable[..., dict[str, Any]], asked: dict[str, Any]) -> dict[str, Any]:
     """The answer of `ask` to the question of the filters in Rust.
 
@@ -114,7 +157,8 @@ def judged(ask: Callable[..., dict[str, Any]], asked: dict[str, Any]) -> dict[st
         max_tokens=asked["max_tokens"],
         cancelled=lambda: False,
     )["content"]
-    verdict = next(iter(contract.filters())) if word == "refuse" else word
+    known = filters("web" if "requests" in about else "work")
+    verdict = next(iter(known)) if word == "refuse" else word
     return called("verdict", "v", verdict=verdict) | {"content": None}
 
 
@@ -141,6 +185,9 @@ class ListModel:
     # What it says of requests to the web, by what they send, and the questions about them.
     refuses: Callable[[list[str]], str | Exception] = field(default=lambda _sent: "allow")
     judged: list[dict[str, Any]] = field(default_factory=list)
+    # What it says of the work of a request at each look, and the questions about it.
+    work: Callable[[dict[str, Any]], str | Exception] = field(default=lambda _built: "allow")
+    built: list[dict[str, Any]] = field(default_factory=list)
     # The same when it looks a second time at what it refused; None: it says the same again.
     second: Callable[[list[str]], str | Exception] | None = None
     looked_again: list[dict[str, Any]] = field(default_factory=list)
@@ -148,6 +195,20 @@ class ListModel:
         default_factory=list
     )  # whether the model server is to keep its start
     limits: list[dict[str, Any]] = field(default_factory=list)  # what each of those was asked with
+
+    def _verdict(self, asked: dict[str, Any], more: dict[str, Any]) -> dict[str, Any]:
+        if "requests" not in asked:
+            self.built.append(asked)
+            verdict = self.work(asked)
+        else:
+            again = asked.pop("again", False)
+            (self.looked_again if again else self.judged).append(asked)
+            self.limits.append(more)
+            says = self.second if again and self.second is not None else self.refuses
+            verdict = says([request["sends"] for request in asked["requests"]])
+        if isinstance(verdict, Exception):
+            raise verdict
+        return said(verdict)
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[Any], **more: object
@@ -163,14 +224,17 @@ class ListModel:
             return called("workspace_intent", "scope", **fields) | {"content": None}
         if more.get("require_tool") == "judge":
             asked = json.loads(messages[0]["content"])
-            again = asked.pop("again", False)
-            (self.looked_again if again else self.judged).append(asked)
-            self.limits.append(more)
-            says = self.second if again and self.second is not None else self.refuses
-            verdict = says([request["sends"] for request in asked["requests"]])
-            if isinstance(verdict, Exception):
-                raise verdict
-            return said(verdict)
+            return self._verdict(asked, more)
+        if callable(self.answers[0]) and "use_tools" in {t["function"]["name"] for t in tools}:
+            # What it calls may have to be loaded first, and it is asked once only.
+            answer = self.answers.pop(0)
+            try:
+                self.answers.insert(0, answer(messages))
+            except Exception:
+                self.asked.append(messages)  # as below, where an answer that breaks was asked for
+                raise
+        if loader := loads(tools, self.answers):
+            return loader
         self.asked.append(messages)
         self.given.append({"tools": tools, **more})
         if cast("Callable[[], bool]", more["cancelled"])():

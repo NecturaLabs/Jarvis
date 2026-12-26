@@ -43,6 +43,30 @@ impl Local {
         };
         json!({"user":user,"project":project,"warnings":warnings})
     }
+
+    /// Have the first file of a request that is read or written bring the notes of its project along.
+    /// For a workspace that holds many projects, none of which the user was asked about.
+    pub fn brings_notes(&mut self) {
+        self.notes = true;
+    }
+
+    /// `.jarvis/AGENTS.md` nearest above `file`, and never outside the workspace or through a link. No
+    /// text: there is one that is not read.
+    pub(crate) fn notes_near(&self, file: &Path) -> Option<Value> {
+        let folders = file.ancestors().skip(1);
+        let mut folders = folders.take_while(|folder| folder.starts_with(&self.root));
+        folders.find_map(|folder| {
+            let folder = folder.join(".jarvis");
+            let path = folder.join("AGENTS.md");
+            if self.shut.holds(&self.root, &path) {
+                return None;
+            }
+            let text = preferences(&folder)
+                .map_or(Some(None), |text| (!text.is_empty()).then_some(Some(text)))?;
+            let path = path.strip_prefix(&self.root).ok()?;
+            Some(json!({"path":path.display().to_string(),"text":text}))
+        })
+    }
 }
 
 /// The text of a built-in guide. The argument check asks here too, so no second list can miss one.

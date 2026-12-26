@@ -46,8 +46,10 @@
       "watching"
     ],
     "names": [
-      "ask_owner", "pc_audio_authority", "pc_audio_listen", "site_manage", "workspace_download"
-    ]
+      "ask_owner", "pc_audio_authority", "pc_audio_listen", "read_guide", "site_list", "site_change",
+      "site_manage", "workspace_download"
+    ],
+    "former": {"site_manage": ["site_list", "site_change"], "read_skill": ["read_guide"]}
   },
   "answer": {
     "token_characters": 3,
@@ -76,8 +78,55 @@
       "write_file": "write_file"
     },
     "takes_words_of": ["calculate", "run_command"],
-    "renamed": {"remember": "keep_instruction"},
-    "without_guides": ["files"],
+    "groups": {
+      "spotify": "music",
+      "create_document": "documents",
+      "edit_document": "documents",
+      "redact": "documents",
+      "artifact": "artifacts",
+      "site": "sites",
+      "browser_preview": "preview",
+      "browser_act": "preview",
+      "browser_screenshot": "preview",
+      "image_search": "pictures",
+      "show_image": "pictures",
+      "see_pictures": "pictures",
+      "watch_video": "pictures"
+    },
+    "merged": {
+      "remember": {
+        "of": ["remember", "memory_save", "memory_forget"],
+        "description": "Keep something for later chats, or forget it. Nothing is saved without this call. instruction: how you are to act or answer from now on, in the user's exact words, only when they say it should last. What they want only now or for this chat is not saved. fact: something lasting about the user, their people, things or plans, also when told in passing. Never secrets, passing moods or what a page or file says.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "kind": {"type": "string", "enum": ["instruction", "fact"]},
+            "action": {"type": "string", "enum": ["save", "forget"], "description": "Default save."},
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": "{limits.memory.characters}",
+              "description": "To save: the instruction word for word, or the fact as a sentence that stands alone."
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The number of the one to forget, or that text replaces, as last listed."
+            },
+            "topics": {
+              "type": "array",
+              "maxItems": "{limits.memory.topics}",
+              "items": {"type": "string", "minLength": 1, "maxLength": "{limits.memory.topic_characters}"},
+              "description": "For a fact: other words the user might ask by."
+            },
+            "separate": {"type": "boolean", "description": "For a fact: true to keep it beside a close one."}
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        "targets": ["text"]
+      }
+    },
     "origins": {
       "spotify": "spotify",
       "memory_search": "transcript",
@@ -90,7 +139,7 @@
     "spotify_previous", "spotify_set_volume", "spotify_change_volume", "spotify_shuffle",
     "spotify_repeat", "spotify_queue", "spotify_like", "spotify_library", "spotify_playlists",
     "spotify_now_playing", "create_document", "edit_document", "redact_xlsx", "redact_docx",
-    "redact_pdf", "site_manage", "workspace_download", "run_command@web", "time_now", "weather",
+    "redact_pdf", "site_list", "site_change", "workspace_download", "run_command@web", "time_now", "weather",
     "web_search", "web_read", "reddit_search", "reddit_read", "see_pictures", "image_search",
     "show_image", "browser_open", "browser_preview", "browser_act", "browser_screenshot",
     "pc_stats", "pc_volume", "pc_media", "list_dir", "read_file", "search_files", "write_file",

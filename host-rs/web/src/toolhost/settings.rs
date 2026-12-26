@@ -7,7 +7,6 @@ use jarvis_contracts::CHOICES;
 use jarvis_operations::{There, pc::boundary};
 use jarvis_services::{Place, builds::find};
 use jarvis_settings::definition::DEFINITION;
-use jarvis_tools_guides::shelf::Shelf;
 use jarvis_tools_pc::boundary::Boundary;
 use jarvis_tools_spotify::tokens::has_login;
 use serde::Deserialize;
@@ -225,7 +224,6 @@ pub fn there(first: &First, values: &Object, place: &Place) -> Option<There> {
         workspace: boundary.workspace.as_deref().map(own),
         only_workspace: boundary.is_only_workspace(),
         opens_every_name: true,
-        guides: Shelf::of_web(),
         web_shell_s: shell_s(&first.limits.shell_s),
         ..There::default()
     })

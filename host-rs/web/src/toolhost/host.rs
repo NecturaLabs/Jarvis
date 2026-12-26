@@ -15,16 +15,15 @@ use std::{
 
 use jarvis_agent::{
     audit::{Audit, rules},
-    calls::{THINKS, thinks_harder},
     gate::{caught, logged, steered},
     groups::{self, Links, OfWeb},
-    limits::{Limits, Thinking},
+    limits::Limits,
     tool::{Asked, Desk, Done, Failed, Given, Group, How, Moment, Once, is_trusted, reported},
 };
 use jarvis_contracts::{Json, TEXTS};
 use jarvis_engine::inert;
 use jarvis_gate::{Args, Request, digest};
-use jarvis_operations::{Channel, Operation};
+use jarvis_operations::{Channel, Operation, web::meant};
 use jarvis_records::bytes;
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -48,12 +47,11 @@ const GATE: Json = Json::new(include_str!("../../../../contracts/gate.json"));
 const WEB: Json = Json::new(include_str!("../../../../contracts/operations/index.json")).at("web");
 /// The engine runs these beside its own files and commands, or answers them itself.
 const ENGINES: [&str; 9] = WEB.at("engine_has").list();
-/// What the engine calls a tool whose own name it keeps for itself.
-const RENAMED: [(&str, &str); 1] = WEB.at("renamed").pairs();
 const GIVES_ADDRESSES: [&str; 2] = GATE.at("origins").at("gives_addresses").list();
 const STOPPED: &str = GATE.at("web").at("refused").at("cancelled").words();
 const UNKNOWN: &str = TEXTS.at("tools").at("unknown").words();
-const SITES: &str = "site_manage";
+const LISTS_SITES: &str = "site_list";
+const SITES: &str = "site_change";
 const LISTS: &str = "artifact_list";
 const STYLE: &str = "set_persona";
 const DOWNLOADS: &str = "workspace_download";
@@ -83,7 +81,6 @@ pub struct Ground {
 struct Told {
     /// The tools whose first note was given.
     introduced: HashSet<String>,
-    thinking: Option<Thinking>,
     shown: Shown,
     /// How often in a row a search failed.
     failed: HashMap<String, u32>,
@@ -148,11 +145,6 @@ pub struct Work {
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn known_as(given: &str) -> &str {
-    let known = RENAMED.iter().find(|(_, renamed)| *renamed == given);
-    known.map_or(given, |(name, _)| name)
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
@@ -298,16 +290,6 @@ impl Host {
     fn ran(&self, tool: &Operation, digest: &str, mut done: Done) -> Done {
         let line = json!({"op": tool.name, "action": digest, "ok": done.is_ok});
         self.audit.record("tool_result", line);
-        if tool.name == THINKS {
-            let mut told = lock(&self.told);
-            let (now, level) = thinks_harder(done, &self.limits.raised, told.thinking.as_ref());
-            if let Some(level) = level {
-                let line = json!({"effort": level.effort, "tokens": level.tokens});
-                self.audit.record("thinking_raised", line);
-                told.thinking = Some(level);
-            }
-            return now;
-        }
         if let Some((path, caption)) = done.picture.as_ref().filter(|_| done.is_ok) {
             let line = lock(&self.told).shown.line(&tool.name, path, caption);
             if let Some(line) = line {
@@ -380,9 +362,6 @@ impl Host {
         if !done.category.is_empty() && !done.is_ok {
             result["reason"] = (*done.category).into();
         }
-        if !done.effort.is_empty() {
-            result["effort"] = (*done.effort).into();
-        }
         if !done.is_ok && matches!(&*done.category, "incomplete" | "stale") {
             // It never ran, and may be made as it is once the file was read.
             result["retry"] = true.into();
@@ -452,7 +431,6 @@ impl Work {
         };
         let told = Told {
             introduced: HashSet::new(),
-            thinking: limits.thinking.clone(),
             shown: Shown::new(groups::pictures(place)),
             failed: HashMap::new(),
         };
@@ -557,7 +535,7 @@ impl Work {
     /// Runs a call after those before it, or begins a look-up beside its neighbours.
     fn call(&mut self, call: &Value) {
         let (id, given) = (text(call, "id").to_owned(), text(call, "name").to_owned());
-        let name = known_as(&given).to_owned();
+        let (name, args) = meant(&given, &call["args"]);
         let runs_beside = self.host.runs_beside(&name);
         let heard: Vec<_> = call["heard"].as_array().cloned().unwrap_or_default();
         let marks = &call["marks"];
@@ -583,7 +561,7 @@ impl Work {
             .as_f64()
             .and_then(|it| Duration::try_from_secs_f64(it).ok());
         let until = Instant::now() + left.unwrap_or(NO_LIMIT).min(NO_LIMIT);
-        let decided = self.decide(&id, &name, &call["args"], text(call, "read"), until);
+        let decided = self.decide(&id, &name, &args, text(call, "read"), until);
         let given_args = call["args"].as_object().cloned().unwrap_or_default();
         if !runs_beside {
             let (tool, done) = self.act(decided);
@@ -741,10 +719,13 @@ impl Work {
     fn done(&mut self, host: &Host, asked: &Asked<'_>) -> Result<Done, No> {
         let (tool, args) = (asked.tool, asked.args);
         let inbox = host.inbox.clone();
+        if tool.name == LISTS_SITES {
+            return Ok(self.sites.list());
+        }
         if tool.name == SITES {
             let mut ask = || inbox.scope();
             let request = &self.request;
-            return self.sites.run(&mut self.record, args, request, &mut ask);
+            return self.sites.change(&mut self.record, args, request, &mut ask);
         }
         self.showing = match args.get("path").and_then(Value::as_str) {
             Some(path) if tool.name == LISTS => {

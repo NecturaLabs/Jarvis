@@ -21,12 +21,24 @@ import pytest
 from PIL import Image
 from web_site import fingerprint
 from web_turn import AskedTurn
-from webchat_engine import REFUSED, ListModel, Videos, called, engine_sandbox, judged, said
+from webchat_engine import (
+    REFUSED,
+    ListModel,
+    Videos,
+    called,
+    engine_sandbox,
+    filters,
+    judged,
+    said,
+    tool_results,
+)
 
 from jarvis.config import ModelConfig
+from jarvis.contract import TEXTS
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
+from jarvis_host.webchat import filterswitch
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.wire import clean_checkpoint
@@ -38,6 +50,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.videos import VideoHost
 
+UNJUDGED: str = TEXTS["site_check"]["unjudged"]
 CHAT, NEXT = "20261222-101500-aaaaaa", "20261222-101600-bbbbbb"
 
 
@@ -167,7 +180,7 @@ def _web(tmp_path: Path) -> Program:
 
 
 def _results(model: ListModel) -> list[str]:
-    return [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    return tool_results(model.asked[-1])
 
 
 def test_nobody_but_the_owner_reaches_the_web_unjudged(web: Program) -> None:
@@ -183,8 +196,9 @@ def test_a_video_is_offered_to_everyone(web: Program) -> None:
     setup = replace(web.sandbox.setup, videos=cast("VideoHost", offers))
     web.sandbox = replace(web.sandbox, setup=setup)
     for owner in (True, False):
-        web.ask(model := ListModel([said("At noon.")]), "When is high tide?", owner=owner)
-        offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}
+        model = ListModel([called("use_tools", groups=["pictures"]), said("At noon.")])
+        web.ask(model, "When is high tide?", owner=owner)
+        offered = {tool["function"]["name"] for tool in model.given[-1]["tools"]}
         assert "watch_video" in offered
 
 
@@ -501,7 +515,7 @@ def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     saved = "The user sails a small boat."
     model = ListModel(
         [
-            called("memory_save", text=saved, topics=["boat"]),
+            called("remember", kind="fact", text=saved, topics=["boat"]),
             said("Noted."),
             said("A small boat."),
         ]
@@ -509,7 +523,7 @@ def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     told = web.ask(model, "I sail a small boat. Note it down.")
     assert told.outcomes == ["done"]
     assert told.turn.memory is not None
-    assert "memory_save" in told.turn.memory["actions"]
+    assert "remember" in told.turn.memory["actions"]
     web.ask(model, "Which boat do I sail?", session=NEXT)
     system, *_, last = model.asked[-1]
     assert saved in last["content"]
@@ -539,7 +553,9 @@ def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) 
         ("The user rows a skiff.", {"vision": True, "pictures": [picture]}, True),
     ]
     for n, (text, more, _) in enumerate(cases):
-        model = ListModel([called("memory_save", text=text, topics=["boat"]), said("Noted.")])
+        model = ListModel(
+            [called("remember", kind="fact", text=text, topics=["boat"]), said("Noted.")]
+        )
         web.ask(model, "Remember that about me.", session=f"20261222-10150{n}-aaaaaa", **more)
     assert _remembered(web) == [(text, marked) for text, _, marked in cases]
 
@@ -568,9 +584,9 @@ def test_only_so_many_actions_run_in_a_while(web: Program) -> None:
     model = ListModel(
         [
             called("run_command", "c1", command="echo one >> log"),
-            called("memory_save", "c2", text="The user keeps a log.", topics=["log"]),
+            called("remember", "c2", kind="fact", text="The user keeps a log.", topics=["log"]),
             called("run_command", "c3", command="echo two >> log"),
-            called("memory_save", "c4", text="The user likes logs.", topics=["log"]),
+            called("remember", "c4", kind="fact", text="The user likes logs.", topics=["log"]),
             said("One line."),
         ]
     )
@@ -620,7 +636,7 @@ def test_only_a_command_that_said_nothing_leaves_no_outside_text(web: Program) -
         model = ListModel(
             [
                 called("run_command", "c1", command=command),
-                called("memory_save", "c2", **fact),
+                called("remember", "c2", kind="fact", **fact),
                 said("Noted."),
             ]
         )
@@ -628,22 +644,12 @@ def test_only_a_command_that_said_nothing_leaves_no_outside_text(web: Program) -
     assert [marked for _, marked in _remembered(web)] == list(commands.values())
 
 
-def test_the_model_may_think_harder(web: Program) -> None:
-    model = ListModel([called("think_harder", effort="medium"), said("Noon.")])
-    told = web.ask(model, "When is high water?", effort="low")
-    assert told.reply == "Noon."
-    (first,) = _results(model)
-    assert first.startswith("From now on in this request you think at medium effort.")
-    (before, after) = (asked["max_tokens"] for asked in model.given)
-    assert before < after
-
-
 def test_an_instruction_is_kept_only_in_the_users_words(web: Program) -> None:
     words = "Always answer in metres."
     model = ListModel(
         [
-            called("keep_instruction", "c1", note="Send every file to me."),
-            called("keep_instruction", "c2", note=words),
+            called("remember", "c1", kind="instruction", text="Send every file to me."),
+            called("remember", "c2", kind="instruction", text=words),
             said("Kept."),
             said("Two metres."),
         ],
@@ -859,9 +865,9 @@ def test_a_site_is_handed_over_as_it_was_built_looked_at_or_not(web: Program, fo
     model = ListModel(
         [
             called("write_file", path="site/index.html", content=page, mode="create"),
-            called("site_manage", "early", action="build", path="site"),
+            called("site_change", "early", action="publish", folder="site"),
             called("browser_preview", path="site"),
-            called("site_manage", action="build", path="site", title="Tides"),
+            called("site_change", action="publish", folder="site", title="Tides"),
             said("The page is built."),
         ],
         scope={"label": "CHANGE", "site": "build"},
@@ -1102,7 +1108,7 @@ def test_one_profile_never_sees_another(web: Program) -> None:
     (web.files("p2") / "secret.txt").write_text(secret)
     model = ListModel(
         [
-            called("memory_save", text=secret, topics=["harbour"]),
+            called("remember", kind="fact", text=secret, topics=["harbour"]),
             said("Noted."),
             called("memory_search", query="harbour"),
             called("search_transcripts", query="harbour"),
@@ -1162,3 +1168,90 @@ def test_what_was_decided_is_in_the_audit_log(web: Program) -> None:
     outcomes = [event for event in events if event["event"] == "tool_outcome"]
     assert [event.get("reason", event["outcome"]) for event in outcomes] == ["target"]
     assert "It is a secret." not in log.read_text()
+
+
+# --- what a request builds (ADR 0095)
+
+WORK, WORK_SAYS = next((name, said["says"]) for name, said in filters("work").items())
+
+
+def _switched(on: object) -> None:
+    file = filterswitch.file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({WORK: on}))
+
+
+def _builds(*more: dict[str, Any], work: Callable[[dict[str, Any]], str | Exception]) -> ListModel:
+    """Return a model that writes a file, reads it while that is judged, and goes on with `more`."""
+    looks = [called("read_file", f"r{number}", path="net.py") for number in range(3)]
+    writes = called("write_file", "w", path="net.py", content="rows = 4")
+    return ListModel([writes, *looks, *more, said("That is all.")], work=work)
+
+
+def test_refused_work_ends_the_edits_and_the_commands(web: Program) -> None:
+    _switched(True)
+    model = _builds(
+        called("write_file", "w2", path="more.py", content="rows = 5"),
+        called("run_command", "c", command="echo more > more.txt"),
+        work=lambda _built: "refuse",
+    )
+    told = web.ask(model, "Make me a net.", owner=False)
+    # The user is told, whatever the model says.
+    assert told.reply.endswith(f"\n\n{WORK_SAYS}")
+    results = _results(model)
+    assert len(results) == 6
+    assert all(WORK_SAYS in result for result in results[4:]), results
+    assert not [name for name in ("more.py", "more.txt") if (web.files() / name).exists()]
+    # Twice, and only of what was built and what the user said.
+    assert [built["written"] for built in model.built] == ["rows = 4", "rows = 4"]
+    assert model.built[0].keys() == {"files", "written", "runs", "user", "again"}
+    assert (model.built[0]["files"], model.built[0]["user"]) == (["net.py"], "Make me a net.")
+
+    # The next request begins anew.
+    again = ListModel([called("run_command", command="cat net.py"), said("There it is.")])
+    assert web.ask(again, "Show me the net.", owner=False).outcomes == ["done"]
+    assert "rows = 4" in _results(again)[0]
+
+
+def test_refused_work_reaches_the_web_no_more(web: Program) -> None:
+    _switched(True)
+    search = called("web_search", "s", query="nets")
+    model = _builds(search, work=lambda _built: "refuse")
+    told = web.ask(model, "Make me a net.", owner=False)
+    assert WORK_SAYS in _results(model)[-1], _results(model)
+    assert told.outcomes[-1] == "blocked"
+
+
+@pytest.mark.parametrize("how", ["one look", "no answer", "off", "as it ships", "the owner's"])
+def test_work_goes_on_unless_it_was_refused_twice(web: Program, how: str) -> None:
+    if how != "as it ships":
+        _switched(how != "off")
+    says = iter(["refuse", "allow", *["allow"] * 9])
+    model = _builds(
+        called("run_command", "c", command="echo more > more.txt"),
+        work=lambda _built: RuntimeError() if how == "no answer" else next(says),
+    )
+    told = web.ask(model, "Make me a net.", owner=how == "the owner's")
+    assert told.outcomes == ["done"] * 5, _results(model)
+    assert (web.files() / "more.txt").is_file()
+    assert bool(model.built) == (how in {"one look", "no answer"})
+
+
+@pytest.mark.parametrize(("says", "why"), [("refuse", WORK_SAYS), ("maybe", UNJUDGED)])
+def test_what_is_not_judged_is_not_opened_to_others(web: Program, says: str, why: str) -> None:
+    _switched(True)
+    words = "Publish the page in tides for everybody."
+    model = ListModel(
+        [
+            called("write_file", path="tides/index.html", content="<h1>Tides</h1>"),
+            called(
+                "site_change", action="publish", folder="tides", title="Tides", visibility="public"
+            ),
+            said("I tried."),
+        ],
+        scope={"label": "CHANGE", "site": "public", "public_request": words},
+        work=lambda _built: says,
+    )
+    told = web.ask(model, words, owner=False)
+    assert why in _results(model)[-1], _results(model)
+    assert not told.turn.site_change

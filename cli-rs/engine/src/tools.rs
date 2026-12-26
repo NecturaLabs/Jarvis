@@ -334,6 +334,8 @@ pub fn schemas(
                     "Work with remote files, or copy files there and back, only on request, not local project files"
                 }
                 "artifacts" => "Manage remote documents",
+                "documents" => "Make, edit and redact Word, Excel and PDF files",
+                "pictures" => "Find and show pictures, look at them, watch a video",
                 "sites" => "Publish and manage the user's sites on Jarvis Web",
                 _ => "Load this group’s tools",
             };

@@ -169,36 +169,49 @@
       "contained": true,
       "targets": ["path"]
     },
-    "site_manage": {
-      "description": "Build and host a web app, or a page that needs its own design, as a Site: list, inspect, stage the final build, or resume an expired one ({limits.site.hours_default}h default, {limits.site.hours_max}h max).",
+    "site_list": {
+      "description": "List the user's hosted sites: ID, title, folder, who can open each, whether it is online, and the address.",
+      "offered": {"only_to": ["web"]},
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+      "summary": "list the sites",
+      "side_effect": false
+    },
+    "site_change": {
+      "description": "Publish or change one hosted site, a web app or a page with a design of its own. publish hosts a folder of the workspace that holds index.html. update publishes the folder's files as they are now, rollback the release before. resume puts an expired site online again. public opens it to anyone with the link, only when the user asks for that now. stop ends hosting and keeps the files.",
       "offered": {"only_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "enum": [
-              "list",
-              "inspect",
-              "build",
-              "resume",
-              "rename",
-              "private",
-              "public",
-              "rollback",
-              "stop"
-            ]
+            "enum": ["publish", "update", "resume", "rollback", "rename", "private", "public", "stop"]
           },
-          "id": {"type": "string", "pattern": "[A-Za-z0-9_-]{16,48}"},
-          "path": {"type": "string", "maxLength": 512, "minLength": 1},
-          "title": {"type": "string", "maxLength": 200, "minLength": 1},
+          "site": {
+            "type": "string",
+            "description": "Its ID, folder or title. Not for publish.",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "folder": {
+            "type": "string",
+            "description": "For publish.",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "title": {
+            "type": "string",
+            "description": "For publish or rename.",
+            "minLength": 1,
+            "maxLength": 200
+          },
           "visibility": {
             "type": "string",
             "enum": ["private", "public"],
-            "description": "For a build. private by default. public only when the user asks for that now"
+            "description": "For publish or update. private unless the user asks for public now."
           },
           "ttl_hours": {
             "type": "number",
+            "description": "Hours online from now. Default {limits.site.hours_default}.",
             "minimum": "{limits.site.hours_min}",
             "maximum": "{limits.site.hours_max}"
           }
@@ -206,8 +219,8 @@
         "required": ["action"],
         "additionalProperties": false
       },
-      "summary": "manage site {id}",
-      "hashed": ["path", "title", "ttl_hours"],
+      "summary": "{action} the site {site|}",
+      "hashed": ["folder", "site", "title", "ttl_hours"],
       "audit_text": false,
       "targets": []
     },

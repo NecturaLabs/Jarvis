@@ -57,9 +57,8 @@ if TYPE_CHECKING:
 
     from jarvis.model import ChatModel
 
-WEB_NAMES = router_bench.NAMES
 NAMES = {name for group in (CORE, *GROUPS) for name in group.tools}
-KNOWN = NAMES | {*WEB_NAMES, *HERE}  # with those Jarvis Web's engine has of its own
+KNOWN = NAMES | {*HERE}  # with those Jarvis Web's engine has of its own
 # The core tools a request can name in its own words, besides every tool of a group.
 CORE_BY_NAME = frozenset(
     {
@@ -146,8 +145,11 @@ def _offered(channel: router_bench.Channel, folder: Path) -> set[str]:
     return set(session.registry.names())
 
 
-def _web_body(folder: Path, *, vision: bool = False) -> dict[str, Any]:
-    """Return the first request the benchmark sends a model as Jarvis Web."""
+def _web_body(folder: Path, *, vision: bool = False, loads: bool = False) -> dict[str, Any]:
+    """Return the first request the benchmark sends a model as Jarvis Web.
+
+    With `loads` it is the first one after the model loaded all groups of tools.
+    """
     sent: list[dict[str, Any]] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -155,7 +157,13 @@ def _web_body(folder: Path, *, vision: bool = False) -> dict[str, Any]:
             loaded = {"id": "fixture", "status": {"value": "loaded"}}
             return httpx.Response(200, json={"data": [loaded]})
         sent.append(json.loads(request.content))
-        choice = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
+        delta: dict[str, Any] = {"content": "Ready."}
+        if loads and len(sent) == 1:
+            offered = {tool["function"]["name"]: tool["function"] for tool in sent[0]["tools"]}
+            groups = offered["use_tools"]["parameters"]["properties"]["groups"]["items"]["enum"]
+            [call] = _call("use_tools", {"groups": groups})["tool_calls"]
+            delta = {"tool_calls": [call | {"index": 0}]}
+        choice = {"choices": [{"delta": delta, "finish_reason": "stop"}]}
         return httpx.Response(200, content=f"data: {json.dumps(choice)}\n\ndata: [DONE]\n\n")
 
     model = StrataModel(
@@ -168,8 +176,8 @@ def _web_body(folder: Path, *, vision: bool = False) -> dict[str, Any]:
     with router_bench.isolated(root), router_bench.offering_everything():
         session = router_bench.make_session(config.Config(), model, variant, root)
         assert session.agent.handle("Hello", Hooks()) == "Ready."
-    (body,) = sent
-    return body
+    assert len(sent) == 1 + loads
+    return sent[-1]
 
 
 def test_the_fixed_guides_of_omarchy_lie_where_both_languages_look() -> None:
@@ -222,7 +230,7 @@ def test_the_request_set_has_the_size_and_the_kinds_the_gate_needs() -> None:
 @pytest.mark.usefixtures("built_tools")
 def test_every_tool_a_case_of_jarvis_web_names_is_offered_there(tmp_path: Path) -> None:
     require_sandbox()
-    tools = [tool["function"] for tool in _web_body(tmp_path)["tools"]]
+    tools = [tool["function"] for tool in _web_body(tmp_path, loads=True)["tools"]]
     offered = {str(tool["name"]): set(tool["parameters"]["properties"]) for tool in tools}
     chat = _offered("chat", tmp_path)
     cases = router_bench.select(load_cases(CASES_FILE), channel="web")
@@ -851,14 +859,15 @@ def test_an_artifact_jarvis_web_changes_as_a_file_is_listed_as_changed(tmp_path:
             {"path": plan, "mode": "edit", "find": "Monday", "content": "Friday"},
         ),
         _call("run_command", {"command": "rm artifacts/notes/tickets.md"}),
+        _call("use_tools", {"groups": ["artifacts"]}),
         _call("artifact_list", {"path": plan}),
         _call("artifact_list", {"category": "notes"}),
         _say("You leave on Friday."),
         folder=tmp_path,
     )
 
-    assert "Leave on Friday." in _last_result(model, 4)
-    notes = _last_result(model, 5)
+    assert "Leave on Friday." in _last_result(model, 5)
+    notes = _last_result(model, 6)
     assert "old-draft.md" in notes
     assert "tickets.md" not in notes
 
@@ -890,13 +899,14 @@ def test_a_later_web_request_knows_the_ones_before_it(tmp_path: Path) -> None:
     result, model = _web(
         "report_of_findings",
         _say("A heat pump moves heat, a boiler burns gas."),
+        _call("use_tools", {"groups": ["artifacts"]}),
         _call("artifact_create", created),
         _say("It is written."),
         folder=tmp_path,
     )
 
     assert result.outcome == "right", result.reason
-    assert [len(t.model_calls) for t in result.turns] == [1, 2]
+    assert [len(t.model_calls) for t in result.turns] == [1, 3]
     (said,) = (m["content"] for m in model.seen[1] if m["role"] == "assistant")
     assert said.endswith("A heat pump moves heat, a boiler burns gas.")
 

@@ -82,7 +82,7 @@ def tool(name, effect):
 for line in sys.stdin:
     message = json.loads(line)
     if message.get("describe"):
-        tools = [tool("tide_table", False), tool("tide_save", True), tool("site_manage", True)]
+        tools = [tool("tide_table", False), tool("tide_save", True), tool("site_change", True)]
         tools.append(tool("browser_open", False))
         say({"ready": {"prompt": "You are Jarvis.", "tools": tools, "described": {}}})
     elif "finish" in message:
@@ -1188,14 +1188,14 @@ def test_a_checkpoint_that_does_not_say_what_stood_beside_goes_on(
 
 
 def test_a_staged_site_is_known_after_a_restart(line: Line) -> None:
-    model = ListModel([called("run_command", "c1", command="make"), called("site_manage", "c2")])
+    model = ListModel([called("run_command", "c1", command="make"), called("site_change", "c2")])
     ended = {"type": "result", "id": "c1", "outcome": "failed", "text": "no", "exit_code": 2}
     line.ask(
         {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}},
         {"wait": "model_result"},
         {"type": "event", "event": {"type": "call", "id": "c1"}},
         {"type": "event", "event": ended},
-        {"type": "tool_call", "id": "q1", "call": "c2", "name": "site_manage", "args": {}},
+        {"type": "tool_call", "id": "q1", "call": "c2", "name": "site_change", "args": {}},
         {"wait": "tool_result"},
         {"type": "checkpoint", "state": {"at": 1}},
         DONE,
@@ -1281,7 +1281,7 @@ def test_no_request_starts_when_the_settings_cannot_be_read(line: Line) -> None:
 
 
 def test_a_request_that_failed_says_that_the_site_is_unchanged(line: Line) -> None:
-    call = {"type": "tool_call", "id": "q1", "call": "c1", "name": "site_manage", "args": {}}
+    call = {"type": "tool_call", "id": "q1", "call": "c1", "name": "site_change", "args": {}}
     failed = {"type": "finish", "outcome": "failed", "code": "model", "error": "gone"}
     assert line.ask(call, {"wait": "tool_result"}, failed) == MAINTENANCE + INCOMPLETE
     assert not line.turn.site_change

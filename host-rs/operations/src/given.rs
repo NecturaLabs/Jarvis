@@ -15,9 +15,7 @@ use crate::{
 pub fn given(name: &str, ask: &Ask<'_>, limits: &Limits, has: &impl Fn(&str) -> bool) -> Given {
     let there = ask.there;
     let given = match name {
-        "about_jarvis" | "browser_act" | "browser_open" | "browser_preview" => {
-            json!({"web": ask.is_web()})
-        }
+        "browser_act" | "browser_open" | "browser_preview" => json!({"web": ask.is_web()}),
         "artifact_create" => {
             let categories = names("choices.artifact_category").filter(|name| *name != "html");
             json!({"categories": categories.collect::<Vec<_>>()})
@@ -63,10 +61,7 @@ pub fn given(name: &str, ask: &Ask<'_>, limits: &Limits, has: &impl Fn(&str) -> 
         }
         "read_jarvis_file" => json!({"files": there.own_files}),
         "read_skill" => {
-            let mut guides = there.guides.readable(has);
-            if ask.is_web() {
-                guides.retain(|guide| !INDEX.web.without_guides.contains(&guide.name));
-            }
+            let guides = there.guides.readable(has);
             let names: Vec<_> = guides.iter().map(|guide| guide.name.as_str()).collect();
             json!({"names": names, "parts": most_parts(&guides, limits.tool_text_chars)})
         }

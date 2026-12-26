@@ -16,7 +16,7 @@ from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 
 CHECKPOINT_VERSION = 2
-ENGINE_CHECKPOINT = 3  # the Rust engine's
+ENGINE_CHECKPOINT = 4  # the Rust engine's
 MAX_TODOS: Final[int] = contract.LIMITS["todo"]["items"]
 MAX_TODO_TEXT: Final[int] = contract.LIMITS["todo"]["characters"]
 MAX_CHECKPOINT: Final = 1_000_000  # one checkpoint, as JSON

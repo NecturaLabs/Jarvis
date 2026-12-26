@@ -101,7 +101,7 @@ def test_the_program_is_sent_only_the_sections_it_tells_of(
 
     (_, _, about), (_, _, read) = program.asked
     told = {"persona", "audio", "strata", "model", "boundaries", "shell", "files", "privacy"}
-    assert about["here"]["settings"].keys() == told | {"data_dir"}
-    assert about["here"]["files"] == read
+    assert about["settings"].keys() == told | {"data_dir"}
+    assert about["files"] == read
     assert "settings" not in read
     json.dumps(program.asked)

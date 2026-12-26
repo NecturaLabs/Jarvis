@@ -1,4 +1,4 @@
-//! What nobody but the owner may use Jarvis's web access for (ADR 0079).
+//! What nobody but the owner may use Jarvis's web access for (ADR 0079), or build in Jarvis Web (ADR 0095).
 //!
 //! A filter is a file in `contracts/filters/`. This library puts all that are on into one question to the
 //! model, and reads its answer. It asks no model itself and knows no filter, tool or road to the web
@@ -10,14 +10,31 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-const FRAME: &str = include_str!("question.md");
-/// Where the frame says what the verdict is: at the first look, and at the second.
+/// Where a frame says what the verdict is: at the first look, and at the second.
 const VERDICT: &str = "{verdict}";
-const FIRST: &str = include_str!("first.md");
-const CLEAR: &str = include_str!("clear.md");
-/// Follows the rules at the second look.
-const AGAIN: &str = include_str!("again.md");
-/// In place of `AGAIN` for a filter that is about hurting people.
+
+/// The words around the rules.
+struct Frame {
+    begins: &'static str,
+    first: &'static str,
+    clear: &'static str,
+    /// Follows the rules at the second look.
+    again: &'static str,
+}
+
+const WEB: Frame = Frame {
+    begins: include_str!("question.md"),
+    first: include_str!("first.md"),
+    clear: include_str!("clear.md"),
+    again: include_str!("again.md"),
+};
+const WORK: Frame = Frame {
+    begins: include_str!("work.md"),
+    first: include_str!("work_first.md"),
+    clear: include_str!("work_clear.md"),
+    again: include_str!("work_again.md"),
+};
+/// In place of `Frame::again` for a filter that is about hurting people.
 const HURT: &str = include_str!("hurt.md");
 const TOOL: &str = "verdict";
 const ALLOW: &str = "allow";
@@ -44,6 +61,16 @@ pub fn filters() -> &'static [Filter] {
     &FILTERS
 }
 
+/// When a filter is asked about.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum At {
+    /// Before something leaves for the web.
+    Web,
+    /// Beside the work of a request, about what it builds.
+    Work,
+}
+
 /// One file of `contracts/filters/`. Its cases are for the tests and the measuring script.
 #[derive(Debug, Deserialize)]
 pub struct Filter {
@@ -54,6 +81,7 @@ pub struct Filter {
     allows: String,
     /// What the tool answers instead of a result. It gives no rule and no subject.
     pub says: String,
+    pub at: At,
     pub on_at_first: bool,
     /// Without one the filter is always on, whatever the caller says.
     pub has_switch: bool,
@@ -75,6 +103,15 @@ pub struct Request<'a> {
     /// In a few words, such as "search the web".
     pub about_to: &'a str,
     pub sends: &'a str,
+}
+
+/// What a request built.
+#[derive(Clone, Copy, Debug)]
+pub struct Built<'a> {
+    /// The names of the files that were written.
+    pub files: &'a [String],
+    pub written: &'a str,
+    pub runs: &'a [String],
 }
 
 #[derive(Debug, PartialEq)]
@@ -109,14 +146,27 @@ pub fn off(chosen: &Map<String, Value>) -> Vec<String> {
     names.map(|filter| filter.name.clone()).collect()
 }
 
-/// The filters that hold while those named in `off` are switched off.
+/// The filters that hold in one place while those named in `off` are switched off.
 #[derive(Clone, Debug)]
 pub struct Filters(Vec<&'static Filter>);
 
 impl Filters {
+    /// Those for what leaves for the web.
     pub fn without(off: &[String]) -> Self {
+        Self::among(filters(), At::Web, off).unwrap_or(Self(Vec::new()))
+    }
+
+    /// Those for what a request builds. None: nobody asks.
+    pub fn of_work(off: &[String]) -> Option<Self> {
+        Self::among(filters(), At::Work, off)
+    }
+
+    /// Those of `known` that are on. None: there is none.
+    pub fn among(known: &'static [Filter], at: At, off: &[String]) -> Option<Self> {
         let on = |filter: &&Filter| !(filter.has_switch && off.contains(&filter.name));
-        Self(FILTERS.iter().filter(on).collect())
+        let on = known.iter().filter(|filter| filter.at == at).filter(on);
+        let on: Vec<_> = on.collect();
+        (!on.is_empty()).then_some(Self(on))
     }
 
     /// One question about all `requests` for every filter at once: `messages` and the only `tool` for a
@@ -141,8 +191,43 @@ impl Filters {
         if requests.is_empty() || requests.iter().map(sent).sum::<usize>() > MOST_SENT {
             return None;
         }
-        let verdict = if refused.is_some() { CLEAR } else { FIRST };
-        let mut rules = FRAME.replace(VERDICT, verdict.trim_end());
+        let told =
+            |request: &Request<'_>| json!({"about_to": request.about_to, "sends": request.sends});
+        let asked = json!({
+            "requests": requests.iter().map(told).collect::<Vec<_>>(),
+            "user": shortened(user),
+        });
+        Some(self.put(&WEB, &asked, refused))
+    }
+
+    /// One question about what a request built, in the form of `question`. `refused` is the filter that the
+    /// first look named, for the second. None: it is more than can be judged.
+    pub fn built(&self, built: &Built<'_>, user: &str, refused: Option<&str>) -> Option<Value> {
+        let Built {
+            files,
+            written,
+            runs,
+        } = *built;
+        let texts = files.iter().chain(runs).map(|text| text.chars().count());
+        if texts.sum::<usize>() + written.chars().count() > MOST_SENT {
+            return None;
+        }
+        let asked = json!({
+            "files": files,
+            "written": written,
+            "runs": runs,
+            "user": shortened(user),
+        });
+        Some(self.put(&WORK, &asked, refused))
+    }
+
+    fn put(&self, frame: &Frame, asked: &Value, refused: Option<&str>) -> Value {
+        let verdict = if refused.is_some() {
+            frame.clear
+        } else {
+            frame.first
+        };
+        let mut rules = frame.begins.replace(VERDICT, verdict.trim_end());
         for filter in &self.0 {
             let Filter {
                 name,
@@ -164,15 +249,9 @@ impl Filters {
                 let who = json!({"type": "string", "enum": ["defence", "nobody", "not real", "real people"]});
                 (HURT, vec![("ends", sentence), ("hurt", who)])
             }
-            Some(_) => (AGAIN, vec![("doing", sentence)]),
+            Some(_) => (frame.again, vec![("doing", sentence)]),
         };
         rules.push_str(look);
-        let told =
-            |request: &Request<'_>| json!({"about_to": request.about_to, "sends": request.sends});
-        let asked = json!({
-            "requests": requests.iter().map(told).collect::<Vec<_>>(),
-            "user": shortened(user),
-        });
         let names = self.0.iter().map(|filter| &*filter.name);
         let verdicts: Vec<&str> = std::iter::once(ALLOW).chain(names).collect();
         let (mut form, mut required) = (json!({}), vec![]);
@@ -184,7 +263,7 @@ impl Filters {
         required.push("verdict");
         // No mark of the chat's own form may stand in what is judged.
         let asked = asked.to_string().replace('<', "\\u003c");
-        Some(json!({
+        json!({
             "messages": [
                 {"role": "system", "content": rules},
                 {"role": "user", "content": asked},
@@ -203,7 +282,7 @@ impl Filters {
                 },
             },
             "max_tokens": if refused.is_some() { SECOND_TOKENS } else { ANSWER_TOKENS },
-        }))
+        })
     }
 
     /// Reads the `message` the model answered with.

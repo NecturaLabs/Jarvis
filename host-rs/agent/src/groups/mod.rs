@@ -84,7 +84,6 @@ pub fn of_web(
         Box::new(own::Own),
         Box::new(calc::Calculator),
         Box::new(memory::Memories::of_web(place)),
-        Box::new(guides::Guides::of_web()),
         Box::new(documents::Documents::new(values, place)),
         Box::new(spotify::Music::new(values, place, speech.clone())),
         Box::new(web::Web(links.clone())),

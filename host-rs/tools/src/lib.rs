@@ -1142,6 +1142,14 @@ mod tests {
         assert_eq!(refused["allowed"], false);
         assert_eq!(refused["filter"], "violence");
         assert!(refused["says"].is_string());
+        // What a request built is put the same way, to the filters about work alone.
+        let built = json!({"built": {"files": ["a.py"], "written": "a = 1", "runs": ["ls"]}, "user": "Herons.", "off": []});
+        let question = result_of("filter_question", built).await;
+        let given = question["messages"][1]["content"].as_str().unwrap();
+        let given: Value = serde_json::from_str(given).unwrap();
+        assert_eq!(given["written"], "a = 1");
+        let verdicts = question["tool"].to_string();
+        assert!(!verdicts.contains("violence"), "{verdicts}");
         for name in ["filter_question", "filter_verdict"] {
             assert_eq!(result_of(name, json!({"off": []})).await, Value::Null);
         }

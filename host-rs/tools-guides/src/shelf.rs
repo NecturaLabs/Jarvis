@@ -13,7 +13,6 @@ use crate::{
     omarchy::{self, Place},
     own, plugins,
     read::framed,
-    shipped,
     text::length,
 };
 
@@ -63,14 +62,6 @@ impl Shelf {
             guides: guides.into_iter().map(Named::of).collect(),
             omarchy: omarchy::files(&Place::of_system()),
         })
-    }
-
-    /// What Jarvis Web has: Jarvis's own guides and no others.
-    pub fn of_web() -> Self {
-        Self {
-            guides: shipped::web().into_iter().map(Named::of).collect(),
-            omarchy: Vec::new(),
-        }
     }
 
     /// The guides that `read_skill` may give with these tools, in the order of their names.

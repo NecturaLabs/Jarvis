@@ -231,7 +231,7 @@
     },
     {
       "as": "steps",
-      "kept": "[{\"action\": \"note\", \"step_id\": -4, \"label\": \"Resumed after a restart\", \"status\": \"done\"}, {\"action\": \"note\", \"step_id\": 4, \"label\": \"x\", \"status\": \"done\"}, {\"action\": \"note\", \"step_id\": 5, \"label\": \"Checking standing instructions\", \"status\": \"done\"}]",
+      "kept": "[{\"action\": \"note\", \"step_id\": -4, \"label\": \"Resumed after a restart\", \"status\": \"done\"}, {\"action\": \"note\", \"step_id\": 4, \"label\": \"x\", \"status\": \"done\"}, {\"action\": \"note\", \"step_id\": 5, \"label\": \"Remembering\", \"status\": \"done\"}]",
       "shown": [
         {
           "step_id": -1,
@@ -248,7 +248,7 @@
         {
           "step_id": 5,
           "action": "note",
-          "label": "Checking standing instructions",
+          "label": "Remembering",
           "status": "done"
         }
       ]

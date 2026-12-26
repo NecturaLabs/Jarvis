@@ -40,7 +40,6 @@ MIN_PART_ROOM: Final = _LIMITS["part"]["least"]  # so a tiny cap never loops
 # name: after the guidance line of an always-on skill, and after the wrapper of one read with
 # `read_skill`, where text inside it could pass for Jarvis's (ADR 0027).
 CAVEATS: Final[dict[str, str]] = contract.SKILLS["caveats"]
-_WEB_PURPOSES: Final[dict[str, str]] = contract.SKILLS["web"]["purposes"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,11 +85,6 @@ def third_party(
 def owner_folder() -> Path:
     """Return the folder the owner's own skills live in."""
     return paths.config_dir() / "skills"
-
-
-def web_purpose(skill: Skill) -> str:
-    """Describe what a shipped guide covers on Web."""
-    return _WEB_PURPOSES.get(skill.name, skill.description)
 
 
 def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> dict[str, str]:

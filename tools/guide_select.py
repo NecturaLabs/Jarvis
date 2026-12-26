@@ -13,10 +13,7 @@ from guide_bench import BASE
 from guide_eval import CASES
 from guide_retrieval import eligible
 
-from jarvis.config import Config
 from jarvis.secretfile import read_api_key
-from jarvis_host import skills
-from jarvis_host.rustguides import guides_for
 
 if TYPE_CHECKING:
     from guide_eval import Row
@@ -56,17 +53,8 @@ def selection(text: str, ids: list[str]) -> list[str] | None:
 
 def choose(client: httpx.Client, model: str, case: Row, surface: str) -> Row:
     """Keep the selector's own time, tokens, failed format requests and abstentions."""
-    catalog = (
-        NATIVE
-        if surface == "rust"
-        else {
-            g.name: skills.web_purpose(g)
-            for g in guides_for(Config()).every(web=True)
-            if g.name not in {"pc", "rendered-ui"}
-        }
-    )
-    allowed = eligible(surface, case, set(catalog))
-    meta = {key: description for key, description in catalog.items() if key in allowed}
+    allowed = eligible(surface, case, set(NATIVE))
+    meta = {key: description for key, description in NATIVE.items() if key in allowed}
     ids = list(meta)
     row = {"id": case["id"], "surface": surface, "model": model, "offered": ids}
     if not ids:

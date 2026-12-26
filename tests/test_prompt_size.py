@@ -1,12 +1,14 @@
 """tools/prompt_size.py: the estimate of the fixed prompt and the ceiling that holds it (A-10)."""
 
 import json
+import os
 import tempfile
 from pathlib import Path
 
 import pytest
 from prompt_size import CHANNELS, Sizes, main, registry_for, sizes_for, skill_lists, table
 from router_bench import Variant, isolated, offering_everything, settings_for
+from turn_line import BUILT
 from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis.config import Config
@@ -103,7 +105,7 @@ def test_the_skill_lists_it_counts_are_in_the_prompt(channel: app.Channel, tmp_p
 
     section = skill_lists(cfg, channel, registry)
 
-    assert section
+    assert ("read_skill" in section) == (channel == "voice")  # Jarvis Web reads its engine's guides
     assert section in app.system_prompt(cfg, channel, registry=registry)
 
 
@@ -184,6 +186,11 @@ def test_the_web_is_measured_by_a_request_of_its_engine(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     require_sandbox()
+    if not (BUILT.is_file() and BUILT.parents[1].joinpath("jarvis-web").is_file()):
+        why = "build the server first: cargo build --release -p jarvis-web --bins --example turn"
+        if os.environ.get("JARVIS_NEEDS_SANDBOX"):
+            pytest.fail(why)
+        pytest.skip(why)
     assert main(["--channel", "web", "--engine", str(PROGRAM), "--json"]) == 0
     (web,) = json.loads(capsys.readouterr().out)
     assert web["channel"] == "web"

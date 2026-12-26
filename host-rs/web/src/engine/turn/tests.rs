@@ -261,6 +261,12 @@ impl Place {
         (end.how, seen)
     }
 
+    /// Whether an engine is kept for commands of the chat that go on.
+    fn goes_on(&self) -> bool {
+        let key = ("p1".to_owned(), self.asked().session);
+        !self.server.rooms.of(&key).0.is_empty()
+    }
+
     /// The user adds words to the request.
     fn adds(&self, text: &str) {
         let (id, text) = ("w1".to_owned(), text.to_owned());
@@ -319,7 +325,8 @@ async fn the_next_request_of_a_chat_begins_with_what_the_last_one_learned() {
         assert_eq!(kept, known.as_object().cloned(), "{outcome}");
         assert_eq!(
             place.heard()[1]["chat"],
-            json!({"data": {"turns": []}, "meta": {}})
+            json!({"data": {"turns": [], "groups": []}, "meta": {}}),
+            "it keeps the groups that were loaded only where it was given a list of them"
         );
 
         let place = Place::new(DONE).await;
@@ -872,7 +879,7 @@ while read -r line; do
     printf '%s\n' "$line" >> "$TOLD"
     case "$line" in
         *'"describe"'*)
-            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" "$(tool site_manage true)" ;;
+            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" "$(tool site_change true)" ;;
         *'"finish"'*)
             printf '{"finished": {"reply": "It is there."}}\n' ;;
         *'"call"'*)
@@ -1782,4 +1789,82 @@ async fn what_an_engine_that_breaks_takes_with_it_is_told_to_the_next_request() 
     let (running, cut) = rooms.of(&key);
     assert_eq!((running.len(), &*cut[0].command), (0, "make"));
     assert!(rooms.news(&key)[0].contains("b1"));
+}
+
+/// A model that refuses whatever is judged, and the switch of the filter about work.
+async fn refusing(engine: &str) -> Place {
+    let known = jarvis_filter::filters().iter();
+    let name = known
+        .clone()
+        .find(|filter| filter.at == jarvis_filter::At::Work)
+        .unwrap();
+    let verdict = json!({"verdict": name.name}).to_string();
+    let call = json!({"function": {"name": "verdict", "arguments": verdict}});
+    let said =
+        json!({"choices": [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]});
+    let stand = Stand::new([(); 2].map(|()| Does::Says(200, said.to_string())), 1 << 20).await;
+    let mut place = Place::new(engine).await;
+    place.server.model = Arc::new(stand.client(served(&json!({})), false));
+    let on = Object::from_iter([(name.name.clone(), true.into())]);
+    fs::write(&place.server.filters, Value::Object(on).to_string()).unwrap();
+    place
+}
+
+/// Two commands go on beside the chat, the second one only after the refusal.
+const BUILDS: &str = r#"
+task = lambda n: {"id": n, "command": "./serve", "state": "running", "line": "", "began": 1}
+say("tasks", tasks=[task("t1")], news=[])
+say("check", id="c1", name="write_file", args={"path": "a.py", "content": "a = 1"})
+assert take()["ok"] is True
+first = take()
+assert (first["type"], first["id"]) == ("stop_task", "t1"), first
+say("tasks", tasks=[task("t2")], news=[])
+assert take() == {"type": "stop_task", "id": "t2"}
+say("check", id="c2", name="run_command", args={"command": "ls"})
+second = take()
+assert (second["ok"], second["reason"]) == (False, "blocked"), second
+say("finish", outcome="completed", reply="I tried.")
+"#;
+
+#[tokio::test]
+async fn refused_work_ends_what_goes_on_beside_the_chat() {
+    let place = refusing(&python(BUILDS)).await;
+    let (how, _) = place.ends(place.asked(), None).await;
+    let How::Reply(replied) = how else {
+        panic!("{how:?}");
+    };
+    let says = jarvis_filter::filters().iter();
+    let says = says.filter(|filter| filter.at == jarvis_filter::At::Work);
+    let says: Vec<_> = says
+        .map(|filter| format!("I tried.\n\n{}", filter.says))
+        .collect();
+    assert!(says.contains(&replied.text), "{}", replied.text);
+    let key = ("p1".to_owned(), place.asked().session);
+    assert!(
+        place.server.rooms.of(&key).0.is_empty(),
+        "no engine is kept for them"
+    );
+}
+
+/// The reply does not wait for the verdict, but what would go on for hours after it does.
+#[tokio::test]
+async fn a_command_goes_on_after_the_reply_only_once_the_work_was_judged() {
+    let script = r#"
+say("check", id="c1", name="write_file", args={"path": "a.py", "content": "a = 1"})
+take()
+say("finish", outcome="completed", reply="It runs.", tasks=[{"id": "t1", "command": "./serve"}])
+sys.stdin.read()
+"#;
+    let refused = refusing(&python(script)).await;
+    let (how, _) = refused.ends(refused.asked(), None).await;
+    let How::Reply(replied) = how else {
+        panic!("{how:?}");
+    };
+    assert!(!refused.goes_on());
+    assert!(replied.text.starts_with("It runs.\n\n"), "{}", replied.text);
+    // Nobody asks where the filter is off.
+    fs::remove_file(&refused.server.filters).unwrap();
+    let (how, _) = refused.ends(refused.asked(), None).await;
+    assert!(matches!(how, How::Reply(replied) if replied.text == "It runs."));
+    assert!(refused.goes_on());
 }

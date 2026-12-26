@@ -79,7 +79,6 @@ class _Omarchy(_Form):
 
 class _All(_Form):
     desktop: tuple[_Guide, ...]
-    web: tuple[_Guide, ...]
     left_out: list[str]
     plugins: _Plugins
     omarchy: _Omarchy
@@ -98,7 +97,6 @@ class Listed:
         """Take what the program read."""
         super().__init__()
         self.desktop = tuple(guide.skill() for guide in read.desktop)
-        self.web = tuple(guide.skill() for guide in read.web)
         self.left_out = read.left_out  # of the owner's folder, and why
         self.plugins = Loaded(
             tuple(guide.skill() for guide in read.plugins.guides),
@@ -174,7 +172,6 @@ def _everything_once(program: ToolProgram, places: Places) -> Listed:
 _NONE = Listed(
     _All(
         desktop=(),
-        web=(),
         left_out=[],
         plugins=_Plugins(guides=(), notes=(), sections=(), active=()),
         omarchy=_Omarchy(guides=(), left_out=()),
@@ -216,7 +213,6 @@ def section(
             for skill in found
         ],
         "omarchy": [asdict(skill) for skill in catalog],
-        "web": False,
         "channel": prompt.channel,
         "coding": prompt.coding,
         "offered": None if prompt.offered is None else sorted(prompt.offered),
@@ -333,9 +329,9 @@ class Guides:
         """Return what the enabled plugins give."""
         return self._read().plugins
 
-    def every(self, *, web: bool) -> tuple[Skill, ...]:
+    def every(self) -> tuple[Skill, ...]:
         """Return the guides `read_skill` may give, whatever tools they need."""
-        return self._read().web if web else self._read().desktop
+        return self._read().desktop
 
     def catalog(self) -> tuple[OsSkill, ...]:
         """Return Omarchy's guides, for every channel."""
@@ -343,7 +339,7 @@ class Guides:
 
     def section(self, prompt: Prompt) -> str:
         """Return the prompt's list of guides, "" when there are none."""
-        found, catalog = self.every(web=False), self.catalog()
+        found, catalog = self.every(), self.catalog()
         on = self.loaded().always_on(prompt.slot)  # their text is in the prompt already
         return section(self._program, prompt, found, catalog, on) or ""
 
@@ -352,7 +348,6 @@ class Guides:
         max_chars: int,
         values: Mapping[str, str],
         *,
-        web: bool,
         offered: frozenset[str] | None = None,
     ) -> list[Operation]:
         """Return `read_skill`, or nothing when no guide is left to read.
@@ -360,7 +355,7 @@ class Guides:
         With `offered`, the tools the model has, guides that need another are left out, and so are
         the points of a guide that name one.
         """
-        found = self.every(web=web)
+        found = self.every()
         if offered is not None:
             found = skills.usable(found, offered.__contains__)
         give = Given(max_chars, values, offered)

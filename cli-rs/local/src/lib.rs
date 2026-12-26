@@ -291,6 +291,8 @@ struct Turn {
     command_stop: bool,
     denied: HashSet<String>,
     numbers: calc::Sources,
+    /// Its first file was looked at for notes of a project.
+    noted: bool,
 }
 
 /// One live local session. Session permissions are deliberately kept out of storage.
@@ -308,6 +310,8 @@ pub struct Local {
     directories: HashMap<PathBuf, Identity>,
     journal: recovery::Journal,
     scratch: Option<(PathBuf, Identity)>,
+    /// Whether files bring the notes of their project along.
+    notes: bool,
     turn: Turn,
     /// Searches that were cut and can go on, the newest first.
     cuts: std::collections::VecDeque<find::Cut>,
@@ -388,6 +392,7 @@ impl Local {
             directories: HashMap::new(),
             journal,
             scratch: None,
+            notes: false,
             turn: Turn::default(),
             cuts: Default::default(),
             patience: Duration::from_secs(5),
@@ -755,6 +760,18 @@ impl Local {
         {
             self.turn.numbers.found(text);
             self.turn.outside.insert(text.to_owned());
+        }
+        if self.notes
+            && !self.turn.noted
+            && out["ok"] == true
+            && matches!(name, "read_file" | "write_file")
+            && let Some(Ok(path)) = args["path"].as_str().map(|path| self.resolve(path))
+            && path.starts_with(&self.root)
+        {
+            self.turn.noted = true;
+            if let Some(notes) = self.notes_near(&path) {
+                out["project_notes"] = notes;
+            }
         }
         let outcome = out["category"].as_str().unwrap_or("ok").to_owned();
         let reason = out["reason"].as_str().unwrap_or(&outcome).to_owned();

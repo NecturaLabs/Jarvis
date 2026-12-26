@@ -106,6 +106,7 @@ impl Program {
         if let Some(local) = &mut local {
             local.zone.clone_from(&timezone);
             local.set_budget(settings.result_chars);
+            local.brings_notes();
         }
         Ok(Self {
             conv,
@@ -721,6 +722,12 @@ impl Workspace for Program {
     }
     fn unrestricted(&self, _name: &str) -> bool {
         false
+    }
+    /// Never a change of a file: after a restart the model may ask for the one it made once more.
+    fn repeats(&self, name: &str) -> bool {
+        let looks = || tools::lookup(name).is_some_and(|tool| tool["effect"] != true);
+        let kept = matches!(name, "todo_write" | "read_guide" | "use_tools");
+        self.checks && (name == "run_command" || !kept && looks())
     }
     fn automatic_file_command(&self, args: &Value) -> bool {
         self.local
