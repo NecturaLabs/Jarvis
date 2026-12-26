@@ -3361,7 +3361,8 @@ fn lines_that_are_watched_for_are_told_while_it_runs() {
         json!({"command":script,"background":true,"watch":"listening on|error"}),
     );
     // The start itself waits a little for the first of them.
-    let text = begun["text"].as_str().unwrap();
+    // `echo` of Windows also prints the space before the `&&`.
+    let text = begun["text"].as_str().unwrap().replace(" \n", "\n");
     assert!(
         text.contains("in the background as b1") && text.contains("starting\nlistening on 80"),
         "{text}"
@@ -3369,8 +3370,8 @@ fn lines_that_are_watched_for_are_told_while_it_runs() {
     // A wait ends with the next one, which is not told once more.
     let look = call(&mut l, "command_output", json!({"id":"b1","wait_s":30}));
     assert_eq!(
-        (&look["text"], &look["running"]),
-        (&json!("error 1"), &json!(true))
+        (look["text"].as_str().unwrap().trim_end(), &look["running"]),
+        ("error 1", &json!(true))
     );
     assert!(start.elapsed().as_secs() < 12, "{:?}", start.elapsed());
     assert!(!l.tasks().has_notices());
