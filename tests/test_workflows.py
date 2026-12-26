@@ -753,6 +753,12 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     }
 
 
+def test_the_published_host_programs_are_built_from_nothing_kept() -> None:
+    publish = (WORKFLOW_DIR / "publish-host-programs.yml").read_text(encoding="utf-8")
+    assert publish.count("rust-cache@") == publish.count("          lookup-only: true\n") == 1
+    assert "actions/cache" not in publish
+
+
 @pytest.mark.parametrize("name", ["native-client.yml", "web-client.yml"])
 def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
     builds = jobs(parse((WORKFLOW_DIR / name).read_text(encoding="utf-8")))
