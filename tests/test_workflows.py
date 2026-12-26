@@ -753,6 +753,24 @@ def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
     }
 
 
+def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:
+    script = (WORKFLOW_DIR.parents[1] / "cli-rs/verify.sh").read_text(encoding="utf-8")
+    parts = re.findall(r"^if runs (\w+); then$", script, re.MULTILINE)
+    assert parts == ["lint", "client", "crates", "release"]
+    text = (WORKFLOW_DIR / "native-client.yml").read_text(encoding="utf-8")
+    systems = [job for name, job in jobs(parse(text)).items() if name != "installer"]
+    assert text.count(f"        part: [{', '.join(parts)}]\n") == len(systems)
+    assert text.count("run: bash cli-rs/verify.sh ") == text.count('-msvc "$PART"\n') + text.count(
+        '-musl "$PART"\n'
+    ) + text.count('-darwin "$PART"\n')
+    # The part that packs the client is the one that hands it over.
+    assert text.count("- uses: actions/upload-artifact@") == len(systems)
+    assert text.count("        if: matrix.part == 'release'\n") == len(systems)
+    # What one part leaves out is what the other tests.
+    assert "cargo test --locked -p jarvis-rs " in script
+    assert "cargo test --locked --workspace --exclude jarvis-rs " in script
+
+
 def test_web_client_builds_fetch_complete_history() -> None:
     workflow = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
     assert "github.run_number" not in workflow
