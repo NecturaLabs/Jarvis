@@ -753,6 +753,21 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     }
 
 
+def test_the_published_host_programs_are_built_from_nothing_kept() -> None:
+    """Any job on `dev` can write a cache, so what users run is never linked from one."""
+    publish = (WORKFLOW_DIR / "publish-host-programs.yml").read_text(encoding="utf-8")
+    assert "rust-cache" not in publish
+    assert "actions/cache" not in publish
+
+
+def test_only_dev_or_a_run_by_hand_keeps_the_host_programs_built_dependencies() -> None:
+    checks = (WORKFLOW_DIR / "host-programs.yml").read_text(encoding="utf-8")
+    kept = re.findall(r"^ +save-if: (.*)$", checks, re.MULTILINE)
+    assert len(kept) == checks.count("rust-cache@") == 3
+    by_ref = "github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch'"
+    assert set(kept) == {f"${{{{ {by_ref} }}}}"}
+
+
 @pytest.mark.parametrize("name", ["native-client.yml", "web-client.yml"])
 def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
     builds = jobs(parse((WORKFLOW_DIR / name).read_text(encoding="utf-8")))

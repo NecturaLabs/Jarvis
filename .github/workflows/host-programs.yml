@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - dev # which keeps the built dependencies that the branches start from
       - "feature/**"
       - "bugfix/**"
       - "hotfix/**"
@@ -463,6 +464,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: host-rs
+          shared-key: host-tests-${{ strategy.job-index }}-rust-1.100.1
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' }}
+
       - name: Test the crates
         working-directory: host-rs
         env:
@@ -492,6 +500,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: host-rs
+          shared-key: host-programs-rust-1.100.1
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' }}
 
       - name: Build the programs, and those the tests start
         working-directory: host-rs
@@ -862,6 +877,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: host-rs
+          shared-key: host-arch-rust-1.100.1
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' }}
 
       - name: Build the programs
         run: |
