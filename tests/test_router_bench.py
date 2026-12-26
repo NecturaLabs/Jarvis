@@ -835,8 +835,8 @@ def test_jarvis_webs_own_tools_run_in_the_folder_of_the_case(tmp_path: Path) -> 
         "write_file",
     ]
     assert result.refused == []
-    assert model.questions == 1  # before the first change, and not among the calls
-    assert sum(len(t.model_calls) for t in result.turns) == 6
+    assert model.questions == 0  # nobody asks before a change
+    assert sum(len(t.model_calls) for t in result.turns) == 5
     assert "tickets.md" in _last_result(model, 1)
     assert "Bicycle repairs" in _last_result(model, 3)
 

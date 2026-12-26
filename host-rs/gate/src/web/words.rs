@@ -53,12 +53,6 @@ pub fn names_folder(project: &str, texts: &[&str]) -> bool {
     texts.iter().any(|text| has(folder, project, text))
 }
 
-/// The same for a file, or a folder that it is in.
-pub fn names_file(place: &str, texts: &[&str]) -> bool {
-    let file = r"(?<![{word}./-])(?:\./|/workspace/)?{name}(?![{word}-]|/[{word}.]|\.[{word}])";
-    texts.iter().any(|text| has(file, place, text))
-}
-
 /// Whether the words name the whole workspace, spelled as `target` is.
 pub fn names_all(target: &str, texts: &[&str]) -> bool {
     let all = r"(?<!{no_space}){name}(?={space}|$|[,!?]|\.(?:{space}|$))";

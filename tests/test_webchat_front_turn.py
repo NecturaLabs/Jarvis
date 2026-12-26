@@ -234,7 +234,6 @@ def _online(serves: _Serves) -> dict[str, Any]:
         called("browser_preview", path="tides/index.html"),
         called("site_manage", action="build", path="tides", title="Tides"),
         said("Your site is ready."),
-        called("site_completion", complete=True) | {"content": None},
         said("Tides"),
     ]
     return serves.asks(SITE_WORDS)
@@ -250,7 +249,6 @@ def _changed(
         *before,
         called("site_manage", "s", id=site["url"].split("/")[2], **given),
         said("Done."),
-        called("site_completion", complete=True) | {"content": None},
     ]
     done = serves.asks(words, chat=serves.chat)
     serves.model.answers.clear()
@@ -337,7 +335,6 @@ def _asks_of_a_site(
         called("site_manage", "l", action="list"),
         called("site_manage", "s", action=action, id=key),
         said(reply),
-        called("site_completion", complete=True) | {"content": None},
     ]
     done = serves.asks(words, chat=serves.chat)
     serves.model.answers.clear()
@@ -366,8 +363,7 @@ def test_a_chat_goes_on_with_the_site_it_made(server: _Serves) -> None:
     assert stopped["text"].endswith(SAID["stopped"])
     gone = asks("Make it public.", "public", site, "Which one?")
     assert "site" not in gone
-    unsure = "Sites made no change. Final verification is incomplete."
-    assert gone["text"] == f"Which one?\n\n{unsure}"
+    assert gone["text"] == "Which one?"
 
 
 def test_a_site_that_the_user_stopped_is_not_told_as_online_and_is_hosted_again(
@@ -391,9 +387,8 @@ def test_a_site_that_the_user_stopped_is_not_told_as_online_and_is_hosted_again(
         called("site_manage", "i", action="inspect", id=key),  # refused: it is gone
         called("site_manage", "l", action="list"),
         called("browser_preview", path="tides/index.html"),
-        called("site_manage", action="build", path="tides", title="Tides"),
+        called("site_manage", action="build", path="tides", title="Tides", visibility="public"),
         said("Your site is ready."),
-        called("site_completion", complete=True) | {"content": None},
     ]
     again = server.asks(words, chat=server.chat)
     asked = server.model.asked[before:]
@@ -419,25 +414,25 @@ def test_a_chat_that_made_something_since_opens_no_older_site(server: _Serves) -
     assert asked["text"] == "Sites made no change.\n\nWhich one?"
 
 
-def test_a_site_waits_for_words_that_nobody_read(server: _Serves) -> None:
+def test_words_that_come_after_a_wish_to_publish_take_it_back(server: _Serves) -> None:
     (server.workspace / "tides").mkdir(parents=True)
     (server.workspace / "tides" / "index.html").write_text(PAGE)
     asked = threading.Event()
     adds = threading.Event()
 
     def comes(count: int) -> None:
-        if count == 5:  # the check of the site, after the reply
+        if count == 3:  # the reply, once the words were read and the change was noted
             asked.set()
             adds.wait(20)
 
-    server.model.scope = allows("CHANGE", site="build")
+    words = "Publish the folder tides for everybody."
+    server.model.scope = allows("CHANGE", site="public", public_request=words, site_meant="new")
     server.model.answers = [
-        called("browser_preview", path="tides/index.html"),
-        called("site_manage", action="build", path="tides", title="Tides"),
+        called("site_manage", action="build", path="tides", title="Tides", visibility="public"),
         said("Your site is ready."),
-        called("site_completion", complete=True) | {"content": None},
+        said("It waits."),
     ]
-    with pytest.MonkeyPatch.context() as patch, server.page(SITE_WORDS) as page:
+    with pytest.MonkeyPatch.context() as patch, server.page(words) as page:
         patch.setattr(server.model, "comes", comes)
         started = page.until("started")
         assert asked.wait(20)
@@ -445,7 +440,7 @@ def test_a_site_waits_for_words_that_nobody_read(server: _Serves) -> None:
         assert added["steered"], added
         adds.set()
         done = page.end()
-    assert done["text"].endswith(SAID["waiting"])
+    assert done["text"].endswith(contract.TEXTS["site_check"]["changed_since"]), done["text"]
     assert not server.gets("/api/sites", "owner").json()["sites"]
 
 
@@ -620,7 +615,7 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
                 assert db.execute("UPDATE email_access SET owner = 0 WHERE owner").rowcount == 1
 
         def comes(count: int) -> None:
-            if count == 3 and when == "it goes on":
+            if count == 2 and when == "it goes on":
                 waits.set()
                 assert crashed.wait(20)
 
@@ -759,11 +754,10 @@ def _makes_a_site(server: _Serves, comes: Callable[[], None]) -> pytest.MonkeyPa
         called("browser_preview", path="tides/index.html"),
         called("site_manage", action="build", path="tides", title="Tides"),
         said("Your site is ready."),
-        called("site_completion", complete=True) | {"content": None},
         said("Tides"),
     ]
     patch = pytest.MonkeyPatch()
-    patch.setattr(server.model, "comes", lambda count: comes() if count == 5 else None)
+    patch.setattr(server.model, "comes", lambda count: comes() if count == 3 else None)
     return patch
 
 

@@ -157,7 +157,7 @@
   },
   "shared_channels": "- Earlier turns marked \"(said aloud)\" or \"(typed in the chat)\" came in the other way of talking to you, and a\n  reply marked \"(answered aloud)\" or \"(answered in the chat)\" is how you answered there. Answer in the way of\n  this conversation, and never repeat those marks.\n",
   "sing": "- Only the voice service sings, so `sing` is offered only while it runs. Without that tool, say singing needs the\n  voice and don't write the lyrics out instead.\n",
-  "site_check": ", test with browser_preview",
+  "site_check": ", then look at it with browser_preview where that helps",
   "coding_by_voice": "- You are talking by voice, so keep to small edits and questions here. Building work (many files, running commands, previews) belongs in the `jarvis` CLI or web chat.\n",
   "where": {
     "chat": "full paths",

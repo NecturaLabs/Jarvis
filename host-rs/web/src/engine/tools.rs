@@ -44,7 +44,6 @@ pub trait Answers: Send + Sync {
     /// What the user's words ask for, and what the check read in them.
     fn scope(&self) -> Later<'_, (String, Object)>;
     /// Whether a reply says that all of a site is done.
-    fn is_complete<'a>(&'a self, reply: &'a str) -> Later<'a, bool>;
     /// For each address that no call named why it may not be reached, or "".
     fn follow(&self, addresses: Vec<String>) -> Later<'_, Vec<String>>;
 }
@@ -283,7 +282,6 @@ impl Tools {
                 shared: self.shared.clone(),
                 lines: lines.downgrade(),
                 is_ready: Some(is_ready),
-                was_asked: false,
                 answers: Arc::new(Semaphore::new(1)),
                 room: Arc::new(Semaphore::new(ROOM)),
             };
@@ -410,12 +408,7 @@ impl Tools {
     }
 
     /// Asks how its work went and, with `site`, what becomes of one it built. The answer is said.
-    pub async fn finish(
-        &mut self,
-        reply: &str,
-        is_complete: bool,
-        site: bool,
-    ) -> Result<(), NoTools> {
+    pub async fn finish(&mut self, reply: &str, site: bool) -> Result<(), NoTools> {
         self.warm().await?;
         {
             let mut open = self.shared.open();
@@ -424,7 +417,7 @@ impl Tools {
             }
             open.finishes += 1;
         }
-        self.write(json!({"finish": reply, "complete": is_complete, "site": site}));
+        self.write(json!({"finish": reply, "site": site}));
         Ok(())
     }
 
@@ -500,8 +493,6 @@ struct Reader {
     shared: Arc<Shared>,
     lines: mpsc::WeakUnboundedSender<Line>,
     is_ready: Option<oneshot::Sender<Object>>,
-    /// Whether it asked if a site is complete. It may once: each time costs a question to the model.
-    was_asked: bool,
     /// The place for the one answer that may wait to be written.
     answers: Arc<Semaphore>,
     /// What the lines passed on may take.
@@ -561,11 +552,6 @@ impl Reader {
             let (label, task) = self.shared.answers.scope().await;
             self.answer(json!({"scoped": {"label": label, "task": task}}))
                 .await;
-        } else if let Some(reply) = message.get("verify") {
-            let reply = reply.as_str().unwrap_or_default();
-            let is_complete = !std::mem::replace(&mut self.was_asked, true)
-                && self.shared.answers.is_complete(reply).await;
-            self.answer(json!({"verified": is_complete})).await;
         } else if let Some(asked) = message.get("leaves") {
             let asked = asked.as_array().into_iter().flatten();
             let named =
@@ -600,10 +586,6 @@ mod tests {
     impl Answers for Server {
         fn scope(&self) -> Later<'_, (String, Object)> {
             Box::pin(async { ("CHANGE".to_owned(), Object::new()) })
-        }
-
-        fn is_complete<'a>(&'a self, reply: &'a str) -> Later<'a, bool> {
-            Box::pin(async move { reply == "Done." })
         }
 
         fn follow(&self, addresses: Vec<String>) -> Later<'_, Vec<String>> {
@@ -714,9 +696,9 @@ mod tests {
         tools.watched(json!({"text": "a heron"}));
         let told = json!({"watched": {"text": "a heron"}});
         assert_eq!(echoed(&mut comes).await, told);
-        let finished = tools.finish("Done.", true, false).await;
+        let finished = tools.finish("Done.", false).await;
         assert_eq!(finished, Ok(()));
-        let told = json!({"finish": "Done.", "complete": true, "site": false});
+        let told = json!({"finish": "Done.", "site": false});
         assert_eq!(echoed(&mut comes).await, told);
         tools.close().await;
         assert_eq!(echoed(&mut comes).await, json!({"stop": true}));
@@ -788,12 +770,12 @@ mod tests {
     #[tokio::test]
     async fn what_the_program_asks_is_answered_by_this_server() {
         let (mut tools, mut comes) = tools(&format!(
-            r#"echo '{{"scope": 1}}'; echo '{{"leaves": ["a", 5]}}'; echo '{{"verify": "Done."}}'
-            echo '{{"verify": "Done."}}'; read -r setup; {ECHO}"#
+            r#"echo '{{"scope": 1}}'; echo '{{"leaves": ["a", 5]}}'
+            read -r setup; {ECHO}"#
         ));
         tools.warm().await.unwrap();
         let mut told = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..2 {
             told.push(echoed(&mut comes).await);
         }
         assert_eq!(
@@ -801,8 +783,6 @@ mod tests {
             [
                 json!({"scoped": {"label": "CHANGE", "task": {}}}),
                 json!({"left": ["no a", "no 5"]}),
-                json!({"verified": true}),
-                json!({"verified": false}), // only once
             ]
         );
     }
@@ -843,10 +823,6 @@ mod tests {
     impl Answers for Long {
         fn scope(&self) -> Later<'_, (String, Object)> {
             Box::pin(async { ("x".repeat(1 << 18), Object::new()) })
-        }
-
-        fn is_complete<'a>(&'a self, _reply: &'a str) -> Later<'a, bool> {
-            Box::pin(async { false })
         }
 
         fn follow(&self, _addresses: Vec<String>) -> Later<'_, Vec<String>> {
@@ -905,7 +881,7 @@ mod tests {
         let (mut tools, mut comes) = tools(r#"read -r setup; echo '{"ready": {}}'"#);
         tools.warm().await.unwrap();
         assert_eq!(next(&mut comes).await, Said::Finished(None));
-        assert_eq!(tools.finish("Done.", true, true).await, Err(NoTools));
+        assert_eq!(tools.finish("Done.", true).await, Err(NoTools));
     }
 
     #[tokio::test]

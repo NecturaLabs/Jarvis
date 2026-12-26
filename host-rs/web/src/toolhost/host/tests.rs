@@ -297,14 +297,7 @@ impl Bench<'_> {
             .collect()
     }
 
-    /// Lets the words allow a change once that is asked.
-    fn allows(&mut self) {
-        self.next("scope");
-        let task = json!({"words": "Save the tides."});
-        self.send(&json!({"scoped": {"label": "CHANGE", "task": task}}));
-    }
-
-    /// What a call brings. The words allow a change, and each address may be reached.
+    /// What a call brings. Each address may be reached.
     fn call(&mut self, name: &str, args: Value) -> Value {
         self.call_after(name, args, json!([]))
     }
@@ -316,9 +309,6 @@ impl Bench<'_> {
             let said = self.said.recv_timeout(SOON).unwrap();
             if let Some(addresses) = said["leaves"].as_array() {
                 self.send(&json!({"left": vec![""; addresses.len()]}));
-            } else if said.get("scope").is_some() {
-                let task = json!({"words": "Save the tides."});
-                self.send(&json!({"scoped": {"label": "CHANGE", "task": task}}));
             } else {
                 assert_eq!(said["result"]["id"], "q", "{said}");
                 return said["result"].clone();
@@ -327,7 +317,7 @@ impl Bench<'_> {
     }
 
     fn finish(&mut self) -> Value {
-        self.send(&json!({"finish": "Done.", "complete": true}));
+        self.send(&json!({"finish": "Done."}));
         self.next("finished")
     }
 
@@ -360,7 +350,6 @@ fn look_ups_run_side_by_side_and_what_follows_waits() {
     assert_eq!(account.began(), ["tides", "wind"]);
     let form = json!({"title": "Tides", "kind": "markdown", "category": "notes", "content": "x"});
     bench.calls(json!({"id": "after", "name": "artifact_create", "args": form}));
-    // It has not even asked what the user's words allow.
     assert!(bench.is_silent());
     account.let_go(true);
     let ended = bench.results::<2>();
@@ -368,7 +357,6 @@ fn look_ups_run_side_by_side_and_what_follows_waits() {
         ended["tides"]["ok"] == true && ended["wind"]["ok"] == true,
         "{ended:?}"
     );
-    bench.allows();
     assert_eq!(bench.next("result")["id"], "after");
 }
 
@@ -448,7 +436,7 @@ fn what_changes_the_request_waits_for_the_look_ups() {
     for after in [
         json!({"call": with(search("wind"), "marks", marks)}),
         json!({"call": with(search("wind"), "heard", heard)}),
-        json!({"finish": "At noon.", "complete": true, "site": false}),
+        json!({"finish": "At noon.", "site": false}),
     ] {
         let mut bench = account.serves();
         account.let_go(false);
@@ -535,7 +523,7 @@ fn calls_that_may_not_run_say_so() {
 }
 
 #[test]
-fn a_document_is_written_and_told_of_at_the_end() {
+fn a_document_is_written_without_a_question() {
     let account = Account::new("");
     let mut bench = account.serves();
     let form = json!({
@@ -549,13 +537,7 @@ fn a_document_is_written_and_told_of_at_the_end() {
     );
     assert!(text(&made, "text").starts_with("Created in Files. Created docx with 1"));
     assert!(account.at("workspace/tides.docx").is_file());
-    let said = bench.finish();
-    assert_eq!(said["reply"], "Done.");
-    assert_eq!(
-        said["notes"],
-        json!(["Changes saved. Behavior remains unverified."])
-    );
-    assert_eq!(said["checked"], false);
+    assert_eq!(bench.finish(), json!({"reply": "Done."}));
 }
 
 #[test]
@@ -613,11 +595,6 @@ fn a_file_that_the_engine_read_whole_may_be_changed() {
         let args = json!({"path": path});
         let call = json!({"id": "q", "name": "artifact_delete", "args": args, "read": revision});
         bench.calls(call);
-        let said = bench.said.recv_timeout(SOON).unwrap();
-        if said.get("scope").is_none() {
-            return said["result"].clone();
-        }
-        bench.send(&json!({"scoped": {"label": "CHANGE", "task": {"words": "Save the tides."}}}));
         bench.next("result")
     };
     assert_eq!(read("another state of it")["reason"], "stale");
@@ -631,42 +608,14 @@ fn a_file_that_the_engine_read_whole_may_be_changed() {
 fn a_download_of_the_server_counts_as_one_of_a_tool_here() {
     let account = Account::new("");
     let mut bench = account.serves();
-    let mut notes = |fetched: &[(&str, &str)]| {
-        for (path, how) in fetched {
-            bench.send(&json!({"fetched": {"path": path, "how": how}}));
-        }
-        bench.finish()["notes"].clone()
-    };
-    assert_eq!(notes(&[]), json!([]));
-    assert_eq!(notes(&[("a.csv", "unsaved")]).as_array().unwrap().len(), 1);
-    let saved = notes(&[("a.csv", "saved")]);
-    assert_eq!(
-        saved,
-        json!(["Changes saved. Behavior remains unverified."])
-    );
-    assert_ne!(notes(&[("b.csv", "unsaved"), ("a.csv", "saved")]), saved);
-    notes(&[("a.csv", "unsure")]);
-    let form = json!({"title": "Tides", "kind": "markdown", "category": "notes", "content": "x"});
-    let held = bench.call("artifact_create", form);
+    let form = |title: &str| json!({"title": title, "kind": "markdown", "category": "notes", "content": "x"});
+    for (how, may) in [("unsaved", true), ("saved", true), ("unsure", false)] {
+        bench.send(&json!({"fetched": {"path": "a.csv", "how": how}}));
+        assert_eq!(bench.call("artifact_create", form(how))["ok"], may, "{how}");
+    }
+    let held = bench.call("artifact_create", form("Tides"));
     let unsure = GATE.at("web").at("refused").at("unsure").words();
     assert!(text(&held, "text").contains(unsure), "{held}");
-}
-
-#[test]
-fn a_site_nobody_built_is_told_as_unfinished() {
-    let account = Account::new("");
-    let mut bench = account.serves();
-    bench.send(&json!({"finish": "It is online.", "complete": true, "site": true}));
-    bench.next("scope");
-    let task = json!({"site": "build", "words": "Save the tides."});
-    bench.send(&json!({"scoped": {"label": "CHANGE", "task": task}}));
-    let said = bench.next("finished");
-    let reply = text(&said, "reply");
-    assert!(
-        reply.starts_with("It is online.\n\nSites made no change."),
-        "{reply}"
-    );
-    assert!(said.get("site_change").is_none());
 }
 
 #[test]
@@ -896,24 +845,6 @@ fn the_server_is_told_whether_a_password_was_typed() {
     }
 }
 
-#[test]
-fn a_page_that_did_not_move_is_told_with_the_reply() {
-    let account = Account::new("");
-    let mut bench = account.serves();
-    let page = bench.call("browser_preview", json!({"path": "site"}));
-    assert_eq!(page["ok"], true, "{page}");
-    let up = json!({"action": "wheel", "dy": 0, "dx": 40, "expect": "right"});
-    let act = bench.call("browser_act", up);
-    assert_eq!(act["ok"], false, "{act}");
-    let told = bench.finish();
-    assert_eq!(
-        (&told["reply"], &told["checked"]),
-        (&json!("Done."), &json!(true))
-    );
-    assert!(told["notes"].to_string().contains("right"), "{told}");
-    assert!(!told.to_string().contains("127.0.0.1"));
-}
-
 // --- what the engine is told -----------------------------------------------------------------------
 
 impl Account {
@@ -1110,7 +1041,7 @@ fn the_preview_is_named_only_where_there_is_one() {
         assert_eq!(has(&names, "browser_preview"), is_there);
         assert_eq!(said.to_string().contains("browser_preview"), is_there);
         let line = if is_there {
-            "test with browser_preview, then build"
+            "list Sites, then look at it with browser_preview where that helps, then build once."
         } else {
             "list Sites, then build once."
         };
@@ -1328,20 +1259,4 @@ fn a_document_stays_in_the_folder_and_out_of_the_settings_of_agents() {
     // A copy never replaces a file.
     let said = bench.call("edit_document", change("a/own.docx", "new.docx"));
     assert_eq!(said["ok"], false, "{said}");
-}
-
-#[test]
-fn no_document_is_made_where_the_user_ruled_out_changes() {
-    let account = Account::new("");
-    let mut bench = account.serves_with(json!({"words": "What are the tides?"}));
-    let form = json!({
-        "output": "tides.docx", "title": "Tides", "fields": [{"name": "High", "value": "noon"}],
-    });
-    bench.calls(json!({"id": "d", "name": "create_document", "args": form}));
-    bench.next("scope");
-    let task = json!({"words": "What are the tides?", "no_changes": "yes"});
-    bench.send(&json!({"scoped": {"label": "READ", "task": task}}));
-    let said = bench.next("result");
-    assert_eq!(said["ok"], false, "{said}");
-    assert!(!account.at("workspace/tides.docx").exists());
 }

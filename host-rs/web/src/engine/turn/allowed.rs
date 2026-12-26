@@ -1,13 +1,17 @@
-//! What the user's words let a request change.
+//! What a request may change.
 //!
-//! The gate decides (`jarvis_gate::web`). This asks the model for it, about the user's own words and
-//! nothing else, and keeps for the next request of the chat what this one leaves to do.
+//! The gate decides (`jarvis_gate::web`). Edits and commands in the user's folder need no question. What
+//! others see of the user's sites does: this asks the model for it, about the user's own words and nothing
+//! else, and keeps for the next request of the chat what this one leaves to do.
 
 use std::{
     fs,
-    io::{self, Read as _, Write as _},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    io::{Read as _, Write as _},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -93,7 +97,6 @@ struct Words {
 
 #[derive(Default)]
 struct State {
-    is_over: bool,
     /// Begun with the first question.
     check: Option<Check>,
 }
@@ -120,6 +123,9 @@ pub struct Allowed {
     given: Given,
     clock: Instant,
     words: Mutex<Words>,
+    is_over: AtomicBool,
+    /// An edit or a command had its yes.
+    has_worked: AtomicBool,
     state: tokio::sync::Mutex<State>,
 }
 
@@ -160,6 +166,8 @@ impl Allowed {
             given,
             clock: Instant::now(),
             words: Mutex::new(words),
+            is_over: AtomicBool::new(false),
+            has_worked: AtomicBool::new(false),
             state: tokio::sync::Mutex::default(),
         }
     }
@@ -180,10 +188,6 @@ impl Allowed {
         })
     }
 
-    fn is_file(&self, path: &str) -> bool {
-        is_file(&self.given.workspace, path).unwrap_or_default()
-    }
-
     /// The user added words, so the next question is about all of them.
     pub fn added(&self, words: &str) {
         let mut all = self.words.lock().unwrap_or_else(PoisonError::into_inner);
@@ -197,32 +201,31 @@ impl Allowed {
         std::mem::take(&mut words.is_new)
     }
 
+    fn work(&self) -> Work {
+        let root = fs::canonicalize(&self.given.workspace);
+        let root = root.unwrap_or_else(|_| self.given.workspace.clone());
+        Work {
+            root: root.to_string_lossy().into_owned(),
+            ..Work::default()
+        }
+    }
+
     async fn begun(&self) -> Check {
         let (records, session) = (self.given.records.clone(), self.given.session.clone());
         let prior = spawn_blocking(move || read(&records, &session?)).await;
         let prior = prior.ok().flatten().filter(|prior| {
             prior.version == VERSION && prior.run != self.given.run && prior.pending.is_empty()
         });
-        let root = fs::canonicalize(&self.given.workspace);
-        let root = root.unwrap_or_else(|_| self.given.workspace.clone());
-        let mut work = Work {
-            root: root.to_string_lossy().into_owned(),
-            ..Work::default()
-        };
-        let mut left = (String::new(), String::new());
-        if let Some(prior) = prior {
-            work.prior_project = prior.prior_project;
-            work.prior_project_is_file = prior.prior_project_file;
-            left = (prior.task, prior.unfinished_goal);
-        }
+        let left = prior.map(|prior| (prior.task, prior.unfinished_goal));
+        let left = left.unwrap_or_default();
         let left = (&*left.0, &*left.1);
-        Check::new(work, &self.given.history, left, self.given.model_s)
+        Check::new(self.work(), &self.given.history, left, self.given.model_s)
     }
 
     /// Does `work` with the request's check. None: the request is over.
     async fn with<T>(&self, work: impl AsyncFnOnce(&mut Check) -> T) -> Option<T> {
         let mut state = self.state.lock().await;
-        if state.is_over {
+        if self.is_over.load(Ordering::Relaxed) {
             return None;
         }
         if state.check.is_none() {
@@ -251,7 +254,7 @@ impl Allowed {
                 next = asks => next.flatten(),
             };
             let Some(next) = next else {
-                self.now(|now| check.answered(&Reply::Cancelled, now, |path| self.is_file(path)));
+                self.now(|now| check.answered(&Reply::Cancelled, now));
                 return None;
             };
             step = next;
@@ -260,8 +263,7 @@ impl Allowed {
 
     /// Asks the model until the check wants no more of it. None: nothing is asked any more.
     async fn asks(&self, check: &mut Check) -> Option<Step> {
-        let is_file = |path: &str| self.is_file(path);
-        let mut step = self.now(|now| check.turn(now, is_file));
+        let mut step = self.now(|now| check.turn(now));
         while let Step::Ask {
             mut question,
             seconds,
@@ -276,19 +278,20 @@ impl Allowed {
                 Err(Failed::Stopped) => return None,
                 Err(_) => Reply::Failed,
             };
-            step = self.now(|now| check.answered(&reply, now, is_file));
+            step = self.now(|now| check.answered(&reply, now));
         }
         Some(step)
     }
 
     /// The answer to the engine about an edit or a command.
-    pub async fn answer(&self, name: &str, args: &Object) -> Value {
-        let answer = self.with(async |check| {
-            self.label(check).await?;
-            Some(check.work.answer(name, args))
-        });
-        let stopped = || json!({"ok": false, "text": STOPPED, "reason": "cancelled"});
-        answer.await.flatten().unwrap_or_else(stopped)
+    pub fn answer(&self, name: &str, args: &Object) -> Value {
+        if self.is_stopped() || self.is_over.load(Ordering::Relaxed) {
+            return json!({"ok": false, "text": STOPPED, "reason": "cancelled"});
+        }
+        let answer = self.work().answer(name, args);
+        self.has_worked
+            .fetch_or(answer["ok"] == true, Ordering::Relaxed);
+        answer
     }
 
     /// What the words ask for, and what the check read in them, for the tools beside the engine.
@@ -314,17 +317,22 @@ impl Allowed {
 
     /// Keeps whether the request's work is done, for a later "go on", and nothing after it.
     pub async fn ended(&self, is_complete: bool) {
-        let mut state = self.state.lock().await;
-        state.is_over = true;
-        let (Some(check), Some(session)) = (&state.check, self.given.session.clone()) else {
+        self.is_over.store(true, Ordering::Relaxed);
+        let state = self.state.lock().await;
+        let check = state.check.as_ref();
+        let has_worked = self.has_worked.load(Ordering::Relaxed);
+        let session = self.given.session.clone();
+        let Some(session) = session.filter(|_| has_worked || check.is_some()) else {
             return;
         };
-        let task = &check.work.task;
-        let words = match task.get("words") {
-            "" => self.given.words.first().map_or("", String::as_str),
-            words => words,
+        let task = |name: &str| check.map_or("", |check| check.work.task.get(name));
+        let task_key = {
+            let words = self.words.lock().unwrap_or_else(PoisonError::into_inner);
+            digest(match task("words") {
+                "" => &words.all,
+                words => words,
+            })
         };
-        let task_key = digest(words);
         let mut record = Record {
             version: VERSION,
             run: self.given.run.clone(),
@@ -334,7 +342,7 @@ impl Allowed {
             unresolved: false,
             effects: Vec::new(),
             checks: Vec::new(),
-            intent: check.metrics.clone(),
+            intent: check.map(|check| check.metrics.clone()).unwrap_or_default(),
             sequence: 0,
             revision: String::new(),
             builds: Vec::new(),
@@ -345,11 +353,11 @@ impl Allowed {
             prior_project_file: false,
             reviews: Object::new(),
         };
-        if !is_complete && check.work.lets_change() {
-            let goal = task.0.get("goal").cloned();
-            record.unfinished_goal = goal.unwrap_or(task_key);
-            record.prior_project = check.work.project();
-            record.prior_project_file = check.work.is_named_file(&record.prior_project);
+        if !is_complete && (has_worked || !matches!(task("site"), "" | "none")) {
+            record.unfinished_goal = match task("goal") {
+                "" => task_key,
+                goal => goal.to_owned(),
+            };
         }
         let records = self.given.records.clone();
         let written = spawn_blocking(move || write(&records, &session, &record)).await;
@@ -358,19 +366,6 @@ impl Allowed {
             Event::new(Level::Warning, "web.goal.unwritten", words).write();
         }
     }
-}
-
-/// Whether a file is there, on a way without links: a command may have made one that leads out.
-fn is_file(workspace: &Path, path: &str) -> io::Result<bool> {
-    let mut folder = Inside::root(workspace)?;
-    let mut parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
-    let Some(last) = parts.next_back() else {
-        return Ok(false);
-    };
-    for part in parts {
-        folder = folder.step(part)?;
-    }
-    Ok(folder.has_file(last))
 }
 
 #[cfg(test)]
@@ -443,77 +438,60 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_file_behind_a_link_is_not_there() {
-        let folder = tempfile::tempdir().unwrap();
-        let (inside, outside) = (folder.path().join("in"), folder.path().join("out"));
-        fs::create_dir_all(inside.join("pier")).unwrap();
-        fs::create_dir(&outside).unwrap();
-        fs::write(inside.join("pier/a.txt"), "").unwrap();
-        fs::write(outside.join("a.txt"), "").unwrap();
-        std::os::unix::fs::symlink(&outside, inside.join("link")).unwrap();
-        std::os::unix::fs::symlink(outside.join("a.txt"), inside.join("b.txt")).unwrap();
-        let is = |path: &str| is_file(&inside, path).unwrap_or_default();
-        assert!(is("pier/a.txt") && is("./pier//a.txt"));
-        for path in [
-            "link/a.txt",
-            "b.txt",
-            "../out/a.txt",
-            "pier",
-            "none/a.txt",
-            "none",
-            "",
-        ] {
-            assert!(!is(path), "{path}");
-        }
-        assert!(!inside.join("none").exists(), "a look makes no folder");
-    }
-
     fn edit() -> Object {
         let args = json!({"path": "pier/index.html", "content": "x"});
         args.as_object().cloned().unwrap()
     }
 
     #[tokio::test]
-    async fn the_model_is_asked_once_for_the_same_words_and_again_when_some_are_added() {
+    async fn an_edit_or_a_command_asks_nothing_and_a_question_is_asked_once_for_the_same_words() {
         let place = Place::new();
         let does = vec![says("CHANGE"), rules_out_changes()];
         let (allowed, stand) = place.allowed("r", "Write the page.", does).await;
+        let command = json!({"command": "make"});
         for _ in 0..2 {
-            assert_eq!(allowed.answer("write_file", &edit()).await["ok"], true);
+            assert_eq!(allowed.answer("write_file", &edit())["ok"], true);
+            let command = allowed.answer("run_command", command.as_object().unwrap());
+            assert_eq!(command, json!({"ok": true}));
+        }
+        assert_eq!(stand.asked().len(), 0);
+        for _ in 0..2 {
+            assert_eq!(allowed.scope().await.0, "CHANGE");
         }
         assert_eq!(stand.asked().len(), 1);
         allowed.added("No, only tell me what is in it.");
-        assert_eq!(allowed.answer("write_file", &edit()).await["ok"], false);
+        assert_eq!(allowed.scope().await.0, "READ");
         let asked = stand.asked();
         assert_eq!(asked.len(), 2);
         assert!(asked[1]["messages"].to_string().contains("only tell me"));
-        assert_eq!(allowed.scope().await.0, "READ");
         assert_eq!(allowed.intent().await["calls"], 2);
+        // What the words rule out is for the model to keep to.
+        assert_eq!(allowed.answer("write_file", &edit())["ok"], true);
     }
 
     #[tokio::test]
     async fn a_stop_ends_the_question_and_what_comes_after_it() {
         let place = Place::new();
         let (allowed, _stand) = place
-            .allowed("r", "Write the page.", vec![Does::Hangs(String::new())])
+            .allowed("r", "Publish the page.", vec![Does::Hangs(String::new())])
             .await;
-        let args = edit();
-        let (answer, ()) = tokio::join!(allowed.answer("write_file", &args), async {
+        let ((scope, _), ()) = tokio::join!(allowed.scope(), async {
             tokio::time::sleep(Duration::from_millis(50)).await;
+            // An edit does not wait for the question.
+            assert_eq!(allowed.answer("write_file", &edit())["ok"], true);
             place.stop.send_replace(true);
         });
         assert!(
             allowed.clock.elapsed() < Duration::from_secs(2),
             "it waits for no answer"
         );
-        assert_eq!(answer["ok"], false);
-        // Reading alone would still let a command run.
+        assert_eq!(scope, "STOPPED");
         let command = json!({"command": "make"});
         let command = allowed.answer("run_command", command.as_object().unwrap());
-        assert_eq!(command.await["reason"], "cancelled");
+        assert_eq!(command["reason"], "cancelled");
+        place.stop.send_replace(false);
         allowed.ended(false).await;
-        let late = allowed.answer("write_file", &args).await;
+        let late = allowed.answer("write_file", &edit());
         assert_eq!(
             (&late["ok"], &late["reason"]),
             (&json!(false), &json!("cancelled"))
@@ -522,20 +500,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_command_gets_no_yes_once_the_model_is_asked_nothing_more() {
-        let place = Place::new();
-        let (allowed, _stand) = place.allowed("r", "Write the page.", Vec::new()).await;
-        allowed.given.calls.close().await;
-        let args = json!({"command": "make"});
-        let answer = allowed.answer("run_command", args.as_object().unwrap());
-        assert_eq!(answer.await["reason"], "cancelled");
-    }
-
-    #[tokio::test]
     async fn the_next_request_goes_on_with_what_was_left_to_do() {
         let place = Place::new();
-        let (allowed, _stand) = place.allowed("r1", WORDS, vec![says("CHANGE")]).await;
-        allowed.answer("write_file", &edit()).await;
+        let (allowed, _stand) = place.allowed("r1", WORDS, Vec::new()).await;
+        allowed.answer("write_file", &edit());
         allowed.ended(false).await;
         let left = place.record();
         assert_eq!((&left["run"], &left["version"]), (&json!("r1"), &json!(2)));
@@ -543,7 +511,7 @@ mod tests {
         // Its words and the task before them are found by their digests alone.
         assert!(!left.to_string().contains("pier in the folder"));
         let (allowed, stand) = place.allowed("r2", "Go on.", vec![says("CHANGE")]).await;
-        allowed.answer("write_file", &edit()).await;
+        allowed.scope().await;
         let asked = stand.asked()[0]["messages"].to_string();
         assert!(asked.contains("unfinished_user") && asked.contains(WORDS));
         allowed.ended(true).await;
@@ -578,7 +546,7 @@ mod tests {
                 fs::write(&file, content).unwrap();
             }
             let (allowed, stand) = place.allowed("r2", "Go on.", vec![says("CHANGE")]).await;
-            allowed.answer("write_file", &edit()).await;
+            allowed.scope().await;
             let asked = stand.asked()[0]["messages"][1].to_string();
             assert_eq!(asked.contains("unfinished_user"), goes_on, "{asked}");
         }

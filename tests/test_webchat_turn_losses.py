@@ -65,10 +65,10 @@ LOSSES: dict[str, tuple[list[Any], object, list[Any]]] = {
     ),
     "a verdict": ([SEARCH], 2, [*judged("allow"), said("At noon.")]),
     "what the words allow": (
-        [called("run_command", command="echo once >> began")], 2,
-        [said("It may be done.")],
+        [uses("tide_table", asks=[{"scope": 1}], gives=gives())], 2,
+        [allows("CHANGE"), said("At noon.")],
     ),
-    "a command": ([TOUCH, allows("CHANGE")], has_begun, [said("It may be done.")]),
+    "a command": ([TOUCH], has_begun, [said("It may be done.")]),
     "the end of a site": ([SITE, said("It is there.")], is_asked, [said("It is there.")]),
 }  # fmt: skip
 
@@ -174,7 +174,7 @@ MESSAGES: dict[str, tuple[list[Any], Callable[[Path], bool], bool]] = {
         [uses("tide_save", hangs=1.5, gives=gives("Saved.", origin="own"))], was_called, False,
     ),
     "a command": (
-        [called("run_command", command="touch began; sleep 1.5"), allows("CHANGE")],
+        [called("run_command", command="touch began; sleep 1.5")],
         has_begun, False,
     ),
     "the end of a site": ([SITE], is_asked, True),

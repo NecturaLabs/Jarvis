@@ -161,8 +161,6 @@ class ListModel:
             self.scopes.append(json.loads(messages[1]["content"]))
             fields = quoting(self.scope, self.scopes[-1]["request"])
             return called("workspace_intent", "scope", **fields) | {"content": None}
-        if more.get("require_tool") == "site_completion":
-            return called("site_completion", "vote", complete=True) | {"content": None}
         if more.get("require_tool") == "judge":
             asked = json.loads(messages[0]["content"])
             again = asked.pop("again", False)

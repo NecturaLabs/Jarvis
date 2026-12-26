@@ -728,9 +728,9 @@ impl Work {
         let done = catch_unwind(AssertUnwindSafe(|| self.done(&host, &asked)));
         let done = done.unwrap_or_else(|_| Err(No::new(Why::Broken, "PanicException", "")));
         let done = match done {
-            Ok((done, check)) => {
+            Ok(done) => {
                 let done = host.ran(tool, &ready.digest, done);
-                self.read(&host, &asked, &done, check);
+                self.read(&host, &asked, &done);
                 done
             }
             Err(no) => host.failed(no, &asked, &ready.digest),
@@ -738,14 +738,13 @@ impl Work {
         (Some(ready.tool), done)
     }
 
-    fn done(&mut self, host: &Host, asked: &Asked<'_>) -> Result<(Done, Option<u64>), No> {
+    fn done(&mut self, host: &Host, asked: &Asked<'_>) -> Result<Done, No> {
         let (tool, args) = (asked.tool, asked.args);
         let inbox = host.inbox.clone();
-        let mut ask = || inbox.scope();
         if tool.name == SITES {
+            let mut ask = || inbox.scope();
             let request = &self.request;
-            let done = self.sites.run(&mut self.record, args, request, &mut ask)?;
-            return Ok((done, None));
+            return self.sites.run(&mut self.record, args, request, &mut ask);
         }
         self.showing = match args.get("path").and_then(Value::as_str) {
             Some(path) if tool.name == LISTS => {
@@ -764,21 +763,18 @@ impl Work {
             args,
             request: &self.request,
         };
-        let (mut done, check) = self.record.call(call, &mut ask, &mut run)?;
+        let mut done = self.record.call(call, &mut run)?;
         if tool.name == STYLE && done.is_ok && args.contains_key("language") {
             done.text = "Saved speech settings. Written language follows the request.".into();
         }
-        Ok((done, check))
+        Ok(done)
     }
 
     /// Notes what the model reads of a result.
-    fn read(&mut self, host: &Host, asked: &Asked<'_>, done: &Done, check: Option<u64>) {
+    fn read(&mut self, host: &Host, asked: &Asked<'_>, done: &Done) {
         let most = host.limits.tool_text_chars;
         let read: String = done.text.chars().take(most).collect();
         let read = inert(&read);
-        if let Some(check) = check {
-            self.record.delivered(check, done, &read);
-        }
         let shown = if is_trusted(&done.origin) {
             read
         } else {
@@ -798,23 +794,13 @@ impl Work {
 
     // --- the end --------------------------------------------------------------------------------
 
-    /// The reply as the sites leave it, with the change to one that it holds, and what the user is told of
-    /// the work here.
+    /// The reply as the sites leave it, with the change to one that it holds.
     fn finish(&mut self, line: &Value) -> Value {
         let mut reply = text(line, "finish").to_owned();
-        self.record.is_complete |= line["complete"] == true;
-        self.record.finish();
-        let mut finished = json!({
-            "notes": self.record.notes(),
-            "checked": self.record.has_checks(),
-        });
-        let inbox = self.host.inbox.clone();
+        let mut finished = json!({});
         let has_sites = self.host.offered.iter().any(|name| name == SITES);
         if line["site"] == true && has_sites {
-            // The words may ask for a site that nobody staged.
-            let _ = self.record.scope(&mut || inbox.scope());
-            let verify = &mut |reply: &str| inbox.verify(reply);
-            let (said, change) = self.sites.deliver(&self.record, reply, verify);
+            let (said, change) = self.sites.deliver(&self.record, reply);
             reply = said;
             if let Some(change) = change {
                 finished["site_change"] = change;

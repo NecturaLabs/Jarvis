@@ -170,7 +170,7 @@
       "targets": ["path"]
     },
     "site_manage": {
-      "description": "Build and host a web app, or a page that needs its own design, as a Site: list, inspect, stage the final build after checks, or resume an expired one ({limits.site.hours_default}h default, {limits.site.hours_max}h max).",
+      "description": "Build and host a web app, or a page that needs its own design, as a Site: list, inspect, stage the final build, or resume an expired one ({limits.site.hours_default}h default, {limits.site.hours_max}h max).",
       "offered": {"only_to": ["web"]},
       "parameters": {
         "type": "object",
@@ -192,6 +192,11 @@
           "id": {"type": "string", "pattern": "[A-Za-z0-9_-]{16,48}"},
           "path": {"type": "string", "maxLength": 512, "minLength": 1},
           "title": {"type": "string", "maxLength": 200, "minLength": 1},
+          "visibility": {
+            "type": "string",
+            "enum": ["private", "public"],
+            "description": "For a build. private by default. public only when the user asks for that now"
+          },
           "ttl_hours": {
             "type": "number",
             "minimum": "{limits.site.hours_min}",

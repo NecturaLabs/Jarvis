@@ -205,7 +205,7 @@ impl Downloads {
 
     async fn goes_on(&self, args: &Object, given: &Given, mut stop: watch::Receiver<bool>) -> Went {
         let works = async {
-            let allowed = self.allowed.answer(DOWNLOAD, args).await;
+            let allowed = self.allowed.answer(DOWNLOAD, args);
             if allowed["ok"] != true {
                 let words = |name: &str| allowed[name].as_str().unwrap_or_default().to_owned();
                 return Err(Went::Unasked(words("text"), words("reason")));

@@ -4,12 +4,13 @@
 //! needs is therefore put into the page itself. What no page names stays private.
 
 mod markup;
+mod script;
 
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ops::Range,
-    path::{Component, Path},
+    path::Path,
     sync::LazyLock,
 };
 
@@ -24,10 +25,10 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 use crate::{
     store::{hex, inside::Inside, sha256},
-    words::{lower, split, strip},
     workspace::download,
 };
-use markup::{Attribute, Part, Parts, Tag};
+use markup::{Part, Parts, Tag};
+use script::Words;
 
 const SITE: Json = jarvis_contracts::LIMITS.at("site");
 const TEXTS: Json = jarvis_contracts::TEXTS.at("sites");
@@ -37,7 +38,7 @@ const LARGEST: usize = SITE.at("build_bytes").whole();
 /// How many files may each need the next.
 const DEEPEST: usize = SITE.at("nested").whole();
 /// The files a site may have, by the ends of their names, and the type that each has inside a page.
-const KINDS: [(&str, &str); 22] = jarvis_contracts::CHOICES.at("site_file").pairs();
+const KINDS: [(&str, &str); 23] = jarvis_contracts::CHOICES.at("site_file").pairs();
 /// The page a site opens with.
 pub const PAGE: &str = "index.html";
 /// What a `link` may load.
@@ -101,57 +102,82 @@ fn is_of_word(letter: char) -> bool {
         )
 }
 
-/// Where the first group of a pattern is each time that it fits. One that is `whole` begins a word.
+/// Where the first group of a pattern is each time that it fits, and does not begin in a string or a
+/// comment. One that is `whole` begins a word.
 fn found<'a>(
     pattern: &'a Pattern,
     text: &'a str,
+    words: &'a dyn Fn(&str) -> Words,
     whole: bool,
 ) -> impl Iterator<Item = Range<usize>> + 'a {
-    let mut from = 0;
+    let (mut from, mut known) = (0, None);
     std::iter::from_fn(move || {
         loop {
             let fits = pattern.as_ref()?.captures_from_pos(text, from).ok()??;
             let (all, group) = (fits.get(0)?, fits.get(1)?);
-            if !whole || !text[..all.start()].ends_with(is_of_word) {
+            let is_word = whole && text[..all.start()].ends_with(is_of_word);
+            // Most texts name nothing, and are not read for their words then.
+            if !is_word && !known.get_or_insert_with(|| words(text)).has(all.start()) {
                 from = all.end();
                 return Some(group.range());
             }
-            from = all.start() + 1; // behind its first letter, which is of ASCII
+            from = all.start() + 1; // behind its first sign, which is of ASCII
         }
     })
 }
 
 fn in_style(text: &str) -> impl Iterator<Item = Range<usize>> {
-    found(&OF_STYLE, text, false)
+    found(&OF_STYLE, text, &Words::of_style, false)
 }
 
 fn in_script(text: &str) -> impl Iterator<Item = Range<usize>> {
-    found(&OF_SCRIPT, text, true)
+    found(&OF_SCRIPT, text, &Words::of_script, true)
 }
 
 fn asks(script: &str) -> bool {
-    found(&ASKS, script, true).next().is_some()
+    found(&ASKS, script, &Words::of_script, true)
+        .next()
+        .is_some()
 }
 
-/// The addresses in a list of pictures, each with what is said of it.
-fn of_set(set: &str) -> impl Iterator<Item = (&str, &str)> {
-    set.split(',').filter_map(|picture| {
-        let picture = strip(picture);
-        let address = split(picture).next()?;
-        Some((address, &picture[address.len()..]))
+/// The addresses in a list of pictures, each with what is said of it. A comma ends an address only
+/// before a gap: one that holds its picture has a comma in it.
+fn of_set(mut set: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
+        set = set.trim_start_matches(|sign: char| sign == ',' || sign.is_ascii_whitespace());
+        let end = set
+            .find(|sign: char| sign.is_ascii_whitespace())
+            .unwrap_or(set.len());
+        if end == 0 {
+            return None;
+        }
+        let word = &set[..end];
+        let address = word.trim_end_matches(',');
+        if address.len() < word.len() {
+            set = &set[end..];
+            return Some((address, ""));
+        }
+        let rest = set[end..].find(',').map_or(set.len(), |at| end + at);
+        let said = set[end..rest].trim_ascii_end();
+        set = &set[rest..];
+        Some((address, said))
     })
 }
 
-/// Tells `needs` of each file that a file names. `None` when it cannot be read, or asks a server.
-fn references(path: &str, data: &[u8], needs: &mut dyn FnMut(&str)) -> Option<()> {
+/// The name of the text that says why a file does not fit.
+type Why = &'static str;
+
+/// Tells `needs` of each file that a file names, or says why the file does not fit.
+fn references(path: &str, data: &[u8], needs: &mut dyn FnMut(&str)) -> Result<(), Why> {
+    let read = || str::from_utf8(data).map_err(|_| "unreadable");
     match ending(path).as_str() {
         "css" => {
-            let style = str::from_utf8(data).ok()?;
+            let style = read()?;
             in_style(style).for_each(|at| needs(&style[at]));
         }
-        "js" | "mjs" => of_script(str::from_utf8(data).ok()?, needs)?,
+        "js" | "mjs" => of_script(read()?, needs)?,
         end if is_page(end) => {
-            for (_, part) in Parts::new(str::from_utf8(data).ok()?) {
+            for (_, part) in Parts::new(read()?) {
                 match part {
                     Part::Style(style) => in_style(style).for_each(|at| needs(&style[at])),
                     Part::Script(script) => of_script(script, needs)?,
@@ -161,40 +187,72 @@ fn references(path: &str, data: &[u8], needs: &mut dyn FnMut(&str)) -> Option<()
         }
         _ => {}
     }
-    Some(())
+    Ok(())
 }
 
-fn of_script(script: &str, needs: &mut dyn FnMut(&str)) -> Option<()> {
+fn of_script(script: &str, needs: &mut dyn FnMut(&str)) -> Result<(), Why> {
     if asks(script) {
-        return None;
+        return Err("asks_a_server");
     }
     in_script(script).for_each(|at| needs(&script[at]));
-    Some(())
+    Ok(())
 }
 
-fn of_tag(tag: &Tag<'_>, needs: &mut dyn FnMut(&str)) -> Option<()> {
-    const READ: [&str; 7] = ["action", "src", "poster", "href", "rel", "style", "srcset"];
+/// Whether a `link` loads something that the page shows, by the words of its `rel`.
+fn is_loaded(rel: &str) -> bool {
+    let mut rel = rel.split_ascii_whitespace();
+    rel.any(|rel| LOADED.iter().any(|it| rel.eq_ignore_ascii_case(it)))
+}
+
+/// Whether an address of a tag is that of a picture in a drawing.
+fn is_drawn(tag: &str, name: &str) -> bool {
+    tag == "image" && matches!(name, "href" | "xlink:href")
+}
+
+fn of_tag(tag: &Tag<'_>, needs: &mut dyn FnMut(&str)) -> Result<(), Why> {
+    const READ: [&str; 9] = [
+        "action",
+        "src",
+        "poster",
+        "href",
+        "rel",
+        "style",
+        "srcset",
+        "xlink:href",
+        "data",
+    ];
     // Of a name that comes twice the last one counts.
     let mut values = [const { None }; READ.len()];
     for attribute in tag.attributes() {
-        let (name, value) = attribute.ok()?;
+        let (name, value) = attribute.map_err(|_| "unreadable")?;
         if let Some(at) = READ.iter().position(|read| *read == name) {
             values[at] = value;
         }
     }
-    let [action, src, poster, href, rel, style, set] =
+    let [action, src, poster, href, rel, style, set, linked, object] =
         values.map(|value| value.filter(|value| !value.is_empty()));
-    if tag.name == "base" || (tag.name == "form" && action.is_some()) {
-        return None;
+    let is_barred = match tag.name.as_str() {
+        "base" => true,
+        "form" => action.is_some(),
+        "object" => object.is_some(),
+        _ => false,
+    };
+    if is_barred {
+        return Err("barred_tag");
+    }
+    for drawn in [&href, &linked].into_iter().flatten() {
+        if is_drawn(&tag.name, "href") {
+            needs(drawn);
+        }
     }
     for source in [src, poster].into_iter().flatten() {
         needs(&source);
     }
     if let Some(href) = href {
         let is_needed = match tag.name.as_str() {
-            "link" => rel.is_some_and(|rel| LOADED.contains(&&*rel)),
+            "link" => rel.is_some_and(|rel| is_loaded(&rel)),
             "a" => {
-                parts_of(&href)?.scheme.is_none()
+                parts_of(&href).ok_or("unreadable")?.scheme.is_none()
                     && !["#", "//", "?"].iter().any(|start| href.starts_with(start))
             }
             _ => false,
@@ -209,7 +267,7 @@ fn of_tag(tag: &Tag<'_>, needs: &mut dyn FnMut(&str)) -> Option<()> {
     if let Some(set) = set {
         of_set(&set).for_each(|(address, _)| needs(address));
     }
-    Some(())
+    Ok(())
 }
 
 /// The file that an address in the file `from` leads to, or `None` for one that holds its content or is a
@@ -273,7 +331,10 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
             Some(Err(bytes)) => Some(bytes.into_bytes()),
             None => None,
         };
-        let data = data.filter(|data| {
+        let Some(data) = data else {
+            return Err(with_path("unreadable").into());
+        };
+        {
             let needs = &mut |address: &str| {
                 if leads.is_err() {
                     return;
@@ -289,11 +350,8 @@ pub fn collect(root: &Inside, folder: &str, is_stopped: &dyn Fn() -> bool) -> Re
                     Err(why) => leads = Err(why),
                 }
             };
-            references(&path, data, needs).is_some()
-        });
-        let Some(data) = data else {
-            return Err(with_path("unreadable").into());
-        };
+            references(&path, &data, needs).map_err(with_path)?;
+        }
         leads?;
         // Whatever its name says, no program and no archive that hides one reaches visitors.
         let is_text = std::str::from_utf8(&data).is_ok_and(|text| !text.contains('\0'));
@@ -322,66 +380,6 @@ pub fn fingerprint(files: &Files) -> String {
         all.update(&sha256(data));
     }
     hex(all.finish().as_ref())
-}
-
-/// What a page does something with, besides showing its text and pictures.
-const ACTING: [&str; 14] = [
-    "area", "audio", "button", "details", "dialog", "embed", "form", "iframe", "input", "object",
-    "script", "select", "textarea", "video",
-];
-/// What only a project has.
-const OF_A_PROJECT: [&str; 14] = jarvis_contracts::CHOICES.at("web_project_files").list();
-
-/// Whether a tag gives a page more to try than its look.
-fn acts(tag: &Tag<'_>) -> bool {
-    let acts = |(name, value): Attribute<'_>| {
-        let value = value.unwrap_or_default();
-        let value = lower(strip(&value));
-        name.starts_with("on")
-            || matches!(&*name, "contenteditable" | "popover")
-            || (name == "http-equiv" && value == "refresh")
-            || value.starts_with("javascript:")
-    };
-    // One that cannot be read may be any.
-    ACTING.contains(&&*tag.name) || tag.attributes().any(|one| one.map_or(true, acts))
-}
-
-/// Whether a look at the entry page of the files that [`collect`] gave shows all there is to them.
-pub fn only_shows(files: &Files) -> bool {
-    let is_another =
-        |name: &String| name != PAGE && matches!(&*ending(name), "html" | "htm" | "pdf");
-    if files.keys().any(is_another) {
-        return false; // it links to pages that nobody looked at
-    }
-    let page = files.get(PAGE).and_then(|page| str::from_utf8(page).ok());
-    let is_quiet =
-        |page| !Parts::new(page).any(|(_, part)| matches!(part, Part::Tag(tag) if acts(&tag)));
-    page.is_some_and(is_quiet)
-}
-
-/// Whether a page may be the build of other files, which can have changed since. That is so in a project,
-/// and in a folder of one that holds files of its own.
-pub fn has_sources(root: &Path, folder: &str) -> bool {
-    let place = root.join(folder);
-    let is_up = |part| part == Component::ParentDir;
-    if !place.starts_with(root) || place.components().any(is_up) {
-        return false;
-    }
-    let mut places = place
-        .ancestors()
-        .take_while(|above| above.starts_with(root));
-    let is_project = |place: &Path| OF_A_PROJECT.iter().any(|name| place.join(name).is_file());
-    if places.clone().any(is_project) {
-        return true;
-    }
-    places.next();
-    // The workspace itself holds whatever the user has.
-    places.filter(|above| *above != root).any(|above| {
-        let entries = above.read_dir();
-        entries.map_or(true, |mut all| {
-            all.any(|one| one.is_ok_and(|one| one.path().is_file()))
-        })
-    })
 }
 
 /// Puts what each page needs into it.
@@ -567,6 +565,7 @@ fn loads(tag: &str, name: &str, value: &str) -> Loads {
     match name {
         "src" | "poster" if !value.is_empty() => Loads::File,
         "href" if tag == "link" && !value.is_empty() => Loads::File,
+        name if is_drawn(tag, name) && !value.is_empty() => Loads::File,
         "style" => Loads::Style,
         "srcset" => Loads::Pictures,
         _ => Loads::Nothing,
@@ -579,7 +578,7 @@ fn changes(tag: &Tag<'_>) -> bool {
     if tag.name == "link" {
         let rel = attributes().filter(|(name, _)| name == "rel").last();
         let rel = rel.and_then(|(_, value)| value);
-        if !rel.is_some_and(|rel| LOADED.contains(&&*rel)) {
+        if !rel.is_some_and(|rel| is_loaded(&rel)) {
             return false;
         }
     }

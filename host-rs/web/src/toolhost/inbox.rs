@@ -179,12 +179,6 @@ impl Inbox {
         Ok(scoped)
     }
 
-    /// Whether a reply is of finished work.
-    pub fn verify(&self, reply: &str) -> bool {
-        let answer = self.ask(&json!({"verify": reply}));
-        answer.is_ok_and(|answer| answer["verified"] == true)
-    }
-
     /// Has the server watch a video. None: no answer comes, or nobody waits for one any more.
     pub fn watch(&self, mut call: Value, stop: &Stop) -> Option<Value> {
         let mut videos = lock(&self.videos);
@@ -223,7 +217,7 @@ impl Hears {
             calls.withdrawn.insert(call.into());
             return Some(());
         }
-        let is_answer = ["scoped", "verified", "left"].into_iter().any(has);
+        let is_answer = ["scoped", "left"].into_iter().any(has);
         let to = if is_answer { &self.answers } else { &self.rest };
         line.is_object().then(|| to.send(line).ok())?
     }

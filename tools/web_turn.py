@@ -37,7 +37,7 @@ from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from typing import BinaryIO
 
     from jarvis.model import ChatModel
@@ -124,6 +124,21 @@ class Beside:
     stands: Stands | None
     acting: set[str] = field(default_factory=set[str])  # those that change something
     _together: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+    @contextlib.contextmanager
+    def serving(self, listens: socket.socket) -> Generator[None]:
+        """Take calls until this ends.
+
+        A socket that is closed under the thread leaves its number to the next one, whose caller the
+        thread would take.
+        """
+        serves = threading.Thread(target=self.serve, args=(listens,), daemon=True)
+        serves.start()
+        try:
+            yield
+        finally:
+            listens.shutdown(socket.SHUT_RDWR)
+            serves.join()
 
     def serve(self, listens: socket.socket) -> None:
         """Take the place of the tools once for each time they are started."""
@@ -411,7 +426,6 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
         place = str(Path(folder) / "tools")
         listens.bind(place)
         listens.listen()
-        threading.Thread(target=beside.serve, args=(listens,), daemon=True).start()
         front = _Turn(box, cast("Keeper", line), relay.address, place)
         given: dict[str, Any] = {
             "session": SESSION,
@@ -425,7 +439,8 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
             "cancelled": line.cancelled,
         }
         model = model if isinstance(model, StrataModel) else StrataModel(ModelConfig(), "")
-        reply = front.reply(profile, model, history, words, web_turn=turn, **given)
+        with beside.serving(listens):
+            reply = front.reply(profile, model, history, words, web_turn=turn, **given)
     for over in calls.ended():
         ended(*over)
     if kept is not None and state.is_dir():

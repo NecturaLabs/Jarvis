@@ -7,10 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jarvis_contracts::{Json, TEXTS};
-use jarvis_program::pyjson::dumps_letters;
 use jarvis_tools_web::wire::Later;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::{Mutex as Place, mpsc::UnboundedSender, oneshot, watch};
 
 use crate::{
@@ -19,17 +17,9 @@ use crate::{
     spent::Spent,
 };
 
-const SITE: Json = TEXTS.at("site_check");
-const SITE_QUESTION: &str = SITE.at("question").words();
-const SITE_TOOL: &str = SITE.at("tool").words();
-/// The tool that answers whether a site is complete.
-const COMPLETION: &str = "site_completion";
 /// Calls of one request that wait. Each may be megabytes long.
 const MOST_WAITING: usize = 8;
 const CHARS_PER_TOKEN: usize = 4;
-/// How long the model may take over it, once it is this request's turn.
-const CHECKS_A_SITE: Duration = Duration::from_secs(12);
-const SITE_TOKENS: u64 = 96;
 
 /// The model's turn, as the line of all requests gives it to this one (`runs/line.rs`).
 pub trait Turns: Send + Sync {
@@ -246,47 +236,6 @@ impl Calls {
         let said = self.holding(self.asked(question)).await;
         said.ok_or(NoAnswer::Stopped)?.map_err(|_| NoAnswer::Failed)
     }
-
-    /// Whether the reply to `words` leaves nothing of a requested site to do. This can keep a site
-    /// from its users. It cannot allow one or choose where it goes.
-    pub async fn is_site_complete(&self, words: &str, reply: &str) -> bool {
-        let asked = dumps_letters(&json!({"task": words, "answer": reply}));
-        let messages = json!([
-            {"role": "system", "content": SITE_QUESTION},
-            {"role": "user", "content": asked},
-        ]);
-        let tool = json!({
-            "type": "function",
-            "function": {
-                "name": COMPLETION,
-                "description": SITE_TOOL,
-                "parameters": {
-                    "type": "object",
-                    "properties": {"complete": {"type": "boolean"}},
-                    "required": ["complete"],
-                    "additionalProperties": false,
-                },
-            },
-        });
-        let question = Question::of_ours(messages, tool, SITE_TOKENS, CHECKS_A_SITE);
-        self.own(&question)
-            .await
-            .is_ok_and(|said| says_complete(&said))
-    }
-}
-
-fn says_complete(said: &Value) -> bool {
-    let has_words = !matches!(&said["content"], Value::Null) && said["content"] != "";
-    let Some([call]) = said["tool_calls"].as_array().map(Vec::as_slice) else {
-        return false;
-    };
-    let function = &call["function"];
-    let given = function["arguments"].as_str();
-    let given = given.and_then(|given| serde_json::from_str::<Value>(given).ok());
-    !has_words
-        && said["finish_reason"] == "tool_calls"
-        && function["name"] == COMPLETION
-        && given.is_some_and(|given| given["complete"] == true)
 }
 
 impl Asks for Calls {
@@ -297,11 +246,11 @@ impl Asks for Calls {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Context as _;
+    use serde_json::json;
     use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
     use super::*;
-    use crate::stand::{Does, calls, cases};
+    use crate::stand::{Does, calls};
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -377,8 +326,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(next(&mut comes).await.1, Err(Failed::Stopped));
         }
-        let own = calls.is_site_complete("a site", "Done.").await;
-        assert!(!own);
+        assert_eq!(calls.ask_judge(json!({})).await, Err(NoAnswer::Stopped));
         calls.ask("c", body("c"), PATIENCE).unwrap();
         assert_eq!(next(&mut comes).await.1, Err(Failed::Stopped));
         assert_eq!(stand.asked().len(), 1);
@@ -443,29 +391,5 @@ mod tests {
         async fn ask_judge(&self, question: Value) -> Result<Value, NoAnswer> {
             Asks::ask(self, question).await
         }
-    }
-
-    #[tokio::test]
-    async fn a_site_is_complete_as_in_python() -> anyhow::Result<()> {
-        for case in cases("site_checks")? {
-            let mut message = case["said"].clone();
-            let ends = message
-                .as_object_mut()
-                .context("a message")?
-                .remove("finish_reason");
-            let said = json!({"choices": [{"message": message, "finish_reason": ends}]});
-            let (calls, _comes, stand, _) = calls([Does::Says(200, said.to_string())], 1).await;
-            let [words, reply] = ["words", "reply"].map(|name| case[name].as_str().unwrap());
-            let complete = calls.is_site_complete(words, reply).await;
-            let sent = &stand.asked()[0];
-            let tool = &sent["tool_choice"]["function"]["name"];
-            let asked = json!([sent["messages"], sent["tools"], sent["max_tokens"], tool]);
-            assert_eq!(
-                json!({"asked": asked, "complete": complete}),
-                case["comes"],
-                "{case}"
-            );
-        }
-        Ok(())
     }
 }

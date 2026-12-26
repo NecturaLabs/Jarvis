@@ -103,11 +103,8 @@ pub struct Web {
     pub limits: Vec<String>,
     /// What holds from one check to the next when that one does not finish.
     pub kept: Vec<String>,
-    /// The labels that let something change.
-    pub changes: Vec<String>,
     pub documents: Vec<String>,
     pub refused: HashMap<String, String>,
-    pub one_folder: String,
 }
 
 /// Why a call was refused, as the audit log keeps it.

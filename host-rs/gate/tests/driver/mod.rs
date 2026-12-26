@@ -19,18 +19,10 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().into()
 }
 
-/// Whether a file of a case is one, and no link.
-fn is_file(case: &Value, path: &str) -> bool {
-    let kind = case["files"][path].as_str();
-    kind.is_some_and(|kind| kind != "folder" && !kind.starts_with("-> "))
-}
-
 fn work(case: &Value) -> Work {
     Work {
         root: ROOT.into(),
         task: serde_json::from_value(case.get("task").cloned().unwrap_or(json!({}))).unwrap(),
-        prior_project: text(&case["left"]["project"]),
-        prior_project_is_file: case["left"]["file"] == true,
         reviews: case["reviews"]
             .as_array()
             .is_some_and(|reviews| !reviews.is_empty()),
@@ -39,10 +31,8 @@ fn work(case: &Value) -> Work {
 
 /// The answer about an edit or a command.
 pub fn change(case: &Value) -> Value {
-    let mut work = work(case);
-    work.bind_target(|path| is_file(case, path));
     let args = case["args"].as_object().unwrap();
-    work.answer(&text(&case["tool"]), args)
+    work(case).answer(&text(&case["tool"]), args)
 }
 
 /// The request of a case, which grows while the model answers.
@@ -109,12 +99,11 @@ pub fn check(case: &Value) -> Value {
             check.added();
             continue;
         }
-        let is_file = |path: &str| is_file(case, path);
         let mut next = check.begin(&chat.now());
         let label = loop {
             next = match next {
                 Step::Done(label) => break label,
-                Step::TakeTurn => check.turn(&chat.now(), is_file),
+                Step::TakeTurn => check.turn(&chat.now()),
                 Step::Ask { question, .. } => {
                     let user = question["messages"][1]["content"].as_str().unwrap();
                     asked.push(serde_json::from_str::<Value>(user).unwrap());
@@ -129,7 +118,7 @@ pub fn check(case: &Value) -> Value {
                     } else {
                         Reply::Said(answer["says"].clone())
                     };
-                    check.answered(&reply, &chat.now(), is_file)
+                    check.answered(&reply, &chat.now())
                 }
             };
         };
@@ -162,8 +151,8 @@ pub fn instruction(case: &Value) -> Value {
         };
         request.saw(heard, HashSet::new());
     }
-    let (scope, args) = (case["scope"].as_str(), case["args"].as_object().unwrap());
-    match instruction::refuses(&work(case), scope, &request, args, "drops") {
+    let args = case["args"].as_object().unwrap();
+    match instruction::refuses(&request, args, "drops") {
         Some(text) => json!({"runs": false, "text": text}),
         None => json!({"runs": true}),
     }

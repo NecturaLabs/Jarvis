@@ -1,8 +1,8 @@
 //! What the user's words allow in a web chat (ADR 0066, 0067).
 //!
-//! The model is asked once what a request wants ([`check`]), with the user's own words alone. Every edit
-//! and command is held to what they ruled out ([`allow`]), and a standing instruction to what they asked
-//! for ([`instruction`]).
+//! Edits and commands in the user's own folder need no question ([`allow`]). Before others see something of
+//! the user's sites, the model is asked what a request wants ([`check`]), with the user's own words alone. A
+//! standing instruction is kept in the user's words ([`instruction`]).
 
 pub mod allow;
 pub mod check;

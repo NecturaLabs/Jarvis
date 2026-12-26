@@ -72,12 +72,6 @@ impl No {
         }
     }
 
-    /// Whether the call failed or was refused itself. One that was stopped, or of which nobody knows what
-    /// it did, says nothing of a file or a page, and a review or an extra page is no failure of the work.
-    pub fn is_an_answer(&self) -> bool {
-        matches!(self.why, Why::Failed | Why::Refused)
-    }
-
     pub fn refused(text: impl Into<Cow<'static, str>>, category: &'static str) -> Self {
         Self::new(Why::Refused, text, category)
     }

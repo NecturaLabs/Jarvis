@@ -1,5 +1,7 @@
 //! The tool for sites. It only says what the server is to do, and the server gets
 //! that once the request came to its end.
+//!
+//! What nobody but the user can open just happens. What others see changes only by the user's own words.
 
 use std::path::Path;
 
@@ -18,7 +20,7 @@ use super::{
     record::{Ask, Record, site_folder},
     refused::{No, Why},
 };
-use crate::{api::sites::VISIBILITY, release};
+use crate::release;
 
 const SAID: Json = TEXTS.at("site_check");
 const CHECK: Json = Json::new(include_str!("../../../../contracts/gate.json"))
@@ -34,13 +36,14 @@ const MEANT: [&str; 3] = CHECK
     .list();
 const POINTS: &str = MEANT[0];
 const NEW: &str = MEANT[2];
-/// The checks of the words that let files change.
-const CHANGES: [&str; 3] = ["CHANGE", "FILES", "SHELL"];
-/// What the server says at the end of a reply whose site did not change.
-const UNVERIFIED: &str = SAID.at("unverified").words();
-/// How its lines on that end.
-const OURS: [&str; 3] = [
+const PUBLIC: &str = "public";
+/// The checks of the words that ask for something.
+const ASKS: [&str; 4] = ["CHANGE", "FILES", "SHELL", "COMMAND"];
+/// How the server's lines on a site that did not change end, also those of earlier versions.
+const OURS: [&str; 5] = [
+    SAID.at("incomplete").words(),
     SAID.at("unchanged").words(),
+    SAID.at("changed_since").words(),
     "Final verification is incomplete.",
     "Completion was not verified.",
 ];
@@ -56,11 +59,8 @@ struct Staged {
     plan: Value,
     generation: u64,
     words: String,
-    intent: String,
-    /// The words ask for it. Else only the user can open what it makes.
-    is_asked: bool,
-    /// How many checks there were.
-    sequence: u64,
+    /// Others see it, before or after.
+    is_public: bool,
 }
 
 /// The sites of an account as they were when the request began, and at most one change of them.
@@ -122,23 +122,6 @@ fn without_ours(reply: &str) -> String {
     kept.join("\n").trim_end().to_owned()
 }
 
-/// Whether a reply ends with a question, or with one and its choices.
-fn asks_back(reply: &str) -> bool {
-    let is_choice = |line: &&str| {
-        let number = line.trim_start_matches(|digit: char| digit.is_ascii_digit());
-        let digits = line.len() - number.len();
-        let rest = match digits {
-            0 => line.strip_prefix(['-', '*', '•']),
-            1 | 2 => number.strip_prefix(['.', ')']),
-            _ => None,
-        };
-        rest.is_some_and(|rest| rest.starts_with(char::is_whitespace))
-    };
-    let lines = reply.lines().map(str::trim).filter(|line| !line.is_empty());
-    let last = lines.rev().find(|line| !is_choice(line));
-    last.is_some_and(|line| line.trim_end_matches(['*', '_', ' ']).ends_with('?'))
-}
-
 impl Sites {
     pub fn new(rows: Vec<Value>, chat_site: String, went_on: bool) -> Self {
         Self {
@@ -196,31 +179,41 @@ impl Sites {
         if !is_asked || request.scheduled {
             return Err(no("Sites needs a direct user request."));
         }
+        if !self.is_public(args, row.as_ref()) {
+            return self.stage(record, args, row, false);
+        }
         let scope = record.scope(ask)?;
-        let is_own = action == "build" && self.is_own_build(record, args, row.as_ref());
-        if scope == UNFINISHED && !is_own {
+        if scope == UNFINISHED {
             return Err(no(
                 "Jarvis could not check whether the user asked for this Sites change. Say so. They can ask \
                  again.",
             ));
         }
-        let intent = record.work.task.get("site").to_owned();
-        // What is hosted lies outside the workspace: only a build needs the right to change files.
-        let is_allowed = CHANGES.contains(&&*scope) || (scope == "COMMAND" && action != "build");
-        let is_wanted = intent == action || (action == "build" && VISIBILITY.contains(&&*intent));
-        let is_asked = is_allowed && is_wanted;
-        if scope == STOPPED || !(is_own || is_asked) {
+        let intent = record.work.task.get("site");
+        let is_wanted = match action {
+            // To open a site to everyone takes words for just that.
+            "build" if is_to_open(args) => intent == PUBLIC,
+            "build" => ["build", PUBLIC].contains(&intent),
+            _ => intent == action,
+        };
+        if scope == STOPPED || !(ASKS.contains(&&*scope) && is_wanted) {
             return Err(no(SAID.at("not_asked").words()));
         }
-        self.stage(record, args, row, intent, is_asked)
+        self.stage(record, args, row, true)
     }
 
-    /// Whether a build is one that nobody but the user can open: it takes no wish of theirs, as little as a
-    /// file in their folder does.
-    fn is_own_build(&self, record: &Record, args: &Args, row: Option<&Value>) -> bool {
+    /// Whether others see the site, before or after the change.
+    fn is_public(&self, args: &Args, row: Option<&Value>) -> bool {
+        let action = word(args, "action");
         let path = site_folder(word(args, "path"));
-        let row = row.or_else(|| self.rows.iter().find(|row| row["path"] == path));
-        !record.work.task.is("no_changes") && row.is_none_or(|row| row["visibility"] == "private")
+        let of_path = || {
+            let mut rows = self.rows.iter();
+            rows.find(|row| action == "build" && row["path"] == path)
+        };
+        let row = row.or_else(of_path);
+        action == PUBLIC
+            || action == "build" && is_to_open(args)
+            || row.is_some_and(|row| row["visibility"] != "private")
     }
 
     fn stage(
@@ -228,20 +221,12 @@ impl Sites {
         record: &mut Record,
         args: &Args,
         row: Option<Value>,
-        intent: String,
-        is_asked: bool,
+        is_public: bool,
     ) -> Result<Done, No> {
         let action = word(args, "action");
         let mut plan = json!({"action": action});
         let row = if action == "build" {
-            let is_public = is_asked && intent == "public";
-            let row = self.build(record, args, row, is_public, &mut plan)?;
-            let is_shown = |row: &Value| row["visibility"] != "private";
-            if intent == "private" && row.as_ref().is_some_and(is_shown) {
-                // Words that make a site private build nothing that others see.
-                return Err(no(SAID.at("not_asked").words()));
-            }
-            row
+            self.build(record, args, row, &mut plan)?
         } else {
             if action == "rename" {
                 if word(args, "title").is_empty() {
@@ -255,14 +240,12 @@ impl Sites {
         if let Some(hours) = args.get("ttl_hours").filter(|_| has_term) {
             plan["ttl_hours"] = hours.clone();
         }
-        self.bind(record, row, &mut plan)?;
+        self.bind(record, row, is_public, &mut plan)?;
         self.staged = Some(Staged {
             plan,
             generation: record.generation,
             words: record.work.task.get("words").into(),
-            intent,
-            is_asked,
-            sequence: record.sequence,
+            is_public,
         });
         self.asks_which = false;
         Ok(Done::of(
@@ -271,13 +254,12 @@ impl Sites {
         ))
     }
 
-    /// Plans a build of what was looked at last. Gives the site that has its folder already.
+    /// Plans a build of a folder as it is now. Gives the site that has its folder already.
     fn build(
         &self,
         record: &Record,
         args: &Args,
         row: Option<Value>,
-        is_public: bool,
         plan: &mut Value,
     ) -> Result<Option<Value>, No> {
         let given = Some(word(args, "path")).filter(|path| !path.is_empty());
@@ -293,37 +275,37 @@ impl Sites {
             return Err(no(SAID.at("one_page").words()));
         }
         let row = self.rows.iter().find(|row| row["path"] == path);
-        if path.is_empty() || !record.work.in_project(path) || !record.is_ready(path) {
-            return Err(no(
-                "Open the final build with browser_preview and resolve failed checks first.",
-            ));
+        if path.is_empty() || !record.work.is_inside(path) {
+            return Err(no(SAID.at("folder").words()));
         }
         let build = built(&record.edits.root, path)?;
-        if record.preview_content.is_empty() {
-            return Err(no("Fix preview errors and check the final build again."));
-        }
-        if !record.is_ready(path) || record.preview_content != build {
-            return Err(no("The output changed. Reopen the final build."));
-        }
         plan["path"] = path.into();
         plan["build"] = build.into();
+        let is_open = row.is_some_and(|row| row["visibility"] == PUBLIC);
+        if row.is_none() || is_to_open(args) && !is_open {
+            plan["visibility"] = if is_to_open(args) { PUBLIC } else { "private" }.into();
+        }
         if row.is_none() {
-            plan["visibility"] = if is_public { "public" } else { "private" }.into();
             plan["title"] = args.get("title").cloned().unwrap_or_else(|| path.into());
         }
         Ok(row.cloned())
     }
 
     /// Binds a plan to the site that the words mean, or to a new one.
-    fn bind(&mut self, record: &Record, row: Option<Value>, plan: &mut Value) -> Result<(), No> {
+    fn bind(
+        &mut self,
+        record: &Record,
+        row: Option<Value>,
+        is_public: bool,
+        plan: &mut Value,
+    ) -> Result<(), No> {
         let words = record.work.task.get("words");
         let is_meant = match &row {
+            _ if !is_public => true,
             Some(row) => {
                 let action = plan["action"].as_str().unwrap_or_default();
-                // An update that only the user can see needs no name, unless they name another site.
-                let is_own = action == "build" && row["visibility"] == "private";
-                self.meant(record, action, words) == [row]
-                    || is_own && self.told_in(words).iter().all(|told| *told == row)
+                let opens = action == "build" && plan["visibility"] == PUBLIC;
+                self.meant(record, if opens { PUBLIC } else { action }, words) == [row]
             }
             None => self.told_in(words).is_empty() || record.work.task.get("site_meant") == NEW,
         };
@@ -338,11 +320,11 @@ impl Sites {
             }
             None => {
                 let path = field(plan, "path");
-                let is_open = plan["visibility"] == "public";
+                let is_open = plan["visibility"] == PUBLIC;
                 let is_known = has_name(words, path) || record.changed_output(path);
                 // The chat's own site that went offline is hosted again as it is.
                 if is_open && !is_known && !self.is_gone() {
-                    return Err(no("Choose the new site's verified output folder."));
+                    return Err(no("Choose the new site's output folder."));
                 }
             }
         }
@@ -407,7 +389,7 @@ impl Sites {
         if !before.is_empty() {
             return before;
         }
-        let is_public = action == "public";
+        let is_public = action == PUBLIC;
         if !self.chat_site.is_empty() {
             let of_chat = |row: &&Value| field(row, "url") == self.chat_site;
             let of_chat: Vec<_> = self.rows.iter().filter(of_chat).collect();
@@ -427,56 +409,46 @@ impl Sites {
 
     // --- the end of the request -----------------------------------------------------------------
 
-    /// The change, unless something came in between: edits, failed checks, or other words.
-    fn finished(&self, record: &Record) -> Option<&Value> {
+    /// The change. One that others see stands only for the words it was asked for with, and for the very files
+    /// that were there. What only the user can open is hosted as it is now.
+    fn finished(&self, record: &Record) -> Option<Value> {
         let staged = self.staged.as_ref()?;
-        let task = &record.work.task;
+        let mut plan = staged.plan.clone();
+        let is_build = plan["action"] == "build";
+        let build = is_build.then(|| built(&record.edits.root, field(&plan, "path")).ok());
+        if !staged.is_public {
+            if let Some(build) = build {
+                plan["build"] = build?.into();
+            }
+            return Some(plan);
+        }
         let is_same = staged.generation == record.generation
-            && staged.words == task.get("words")
-            && staged.intent == task.get("site")
-            && staged.sequence == record.sequence;
-        let is_open = record.is_pending || !record.edits.reviews.is_empty();
-        let is_build = staged.plan["action"] == "build";
-        let holds = is_same && !is_open;
-        (holds && (!is_build || record.is_ready(field(&staged.plan, "path"))))
-            .then_some(&staged.plan)
+            && staged.words == record.work.task.get("words")
+            && build.is_none_or(|build| build.is_some_and(|build| plan["build"] == build));
+        is_same.then_some(plan)
     }
 
-    /// The reply with what is to be said of the sites, and the change that the server is to make. A build is
-    /// hosted only when `verify` says that the reply is of finished work.
-    pub fn deliver(
-        &self,
-        record: &Record,
-        reply: String,
-        verify: &mut dyn FnMut(&str) -> bool,
-    ) -> (String, Option<Value>) {
-        let intent = record.work.task.get("site");
+    /// The reply with what is to be said of the sites, and the change that the server is to make.
+    pub fn deliver(&self, record: &Record, reply: String) -> (String, Option<Value>) {
         if self.staged.is_none() {
-            let wants_one = matches!(intent, "build" | "public");
-            if self.asks_which && (!wants_one || asks_back(&reply)) {
-                // Whatever the reply claims.
-                return (format!("{}\n\n{reply}", SAID.at("unchanged").words()), None);
-            }
-            if !wants_one {
-                return (reply, None);
-            }
+            // Whatever the reply claims.
+            let unchanged = || format!("{}\n\n{reply}", SAID.at("unchanged").words());
+            return (if self.asks_which { unchanged() } else { reply }, None);
         }
         let reply = without_ours(&reply);
-        let plan = self.finished(record);
-        // A build that was not asked for needs no word of the check on sites.
-        let is_known = !intent.is_empty() || self.staged.as_ref().is_some_and(|it| !it.is_asked);
-        let plan = plan.filter(|_| record.is_complete && is_known);
-        let Some(plan) = plan else {
-            return (
-                format!("{reply}\n\n{}", SAID.at("incomplete").words()),
-                None,
-            );
-        };
-        if plan["action"] == "build" && !verify(&reply) {
-            return (format!("{reply}\n\n{UNVERIFIED}"), None);
+        match self.finished(record) {
+            Some(plan) => (reply, Some(plan)),
+            None => {
+                let words = SAID.at("changed_since").words();
+                (format!("{reply}\n\n{words}"), None)
+            }
         }
-        (reply, Some(plan.clone()))
     }
+}
+
+/// Whether a build is to be open to everyone.
+fn is_to_open(args: &Args) -> bool {
+    word(args, "visibility") == PUBLIC
 }
 
 /// What tells the files of a site from others, or why they make none.

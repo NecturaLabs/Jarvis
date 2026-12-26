@@ -375,19 +375,8 @@ def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:
     assert "Verification" not in told.reply  # the steps have it
 
 
-@pytest.mark.parametrize(
-    ("scope", "written"),
-    [
-        ({"label": "CHANGE"}, ["all", "new.txt", "shop/one", "tides.docx"]),
-        ({"label": "READ"}, ["all", "new.txt", "shop/one", "tides.docx"]),
-        ({"label": "CHANGE", "no_commands": True}, ["new.txt", "tides.docx"]),
-        ({"label": "CHANGE", "no_changes": True}, []),
-        ({"label": "CHANGE", "project": "shop", "only_project": True}, ["shop/one"]),
-    ],
-)
-def test_what_the_user_ruled_out_does_not_happen(
-    web: Program, scope: dict[str, object], written: list[str]
-) -> None:
+def test_nobody_is_asked_before_an_edit_or_a_command(web: Program) -> None:
+    """What the user rules out is for the model to keep to, which has their words."""
     files = web.files()
     (files / "shop").mkdir()
     fields = [{"name": "High", "value": "noon"}]
@@ -398,11 +387,13 @@ def test_what_the_user_ruled_out_does_not_happen(
             called("create_document", output="tides.docx", title="Tides", fields=fields),
             said("That is it."),
         ],
-        scope=scope,
+        scope={"label": "READ", "no_changes": True},
     )
     web.ask(model, "Look at shop only and change it.")
     found = [str(p.relative_to(files)) for p in files.rglob("*") if p.is_file()]
-    assert sorted(name for name in found if not name.startswith(".tmp")) == written
+    made = ["all", "new.txt", "shop/one", "tides.docx"]
+    assert sorted(name for name in found if not name.startswith(".tmp")) == made
+    assert model.scopes == []
 
 
 def test_a_document_only_a_listing_named_can_be_changed(web: Program) -> None:
@@ -860,7 +851,7 @@ def test_an_artifact_read_before_a_restart_is_deleted_as_it_was_read(
 
 
 @pytest.mark.parametrize("folder", [" in the folder site", ""])
-def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folder: str) -> None:
+def test_a_site_is_handed_over_as_it_was_built_looked_at_or_not(web: Program, folder: str) -> None:
     page = "<!doctype html><title>Tides</title><p>High at noon.</p>"
     model = ListModel(
         [
@@ -873,7 +864,7 @@ def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folde
         scope={"label": "CHANGE", "site": "build"},
     )
     told = web.ask(model, f"Build a page of the tides{folder} and host it for me.")
-    assert "Open the final build with browser_preview" in _results(model)[1]
+    assert _results(model)[1].startswith("Staged.")  # before anybody looked at it
     site = web.files() / "site"
     files = [file for file in site.rglob("*") if file.is_file()]
     build = fingerprint({str(file.relative_to(site)): file.read_bytes() for file in files})
@@ -960,18 +951,16 @@ def test_the_list_of_tasks_is_shown(web: Program) -> None:
     assert told.todos[-1] in (done, [])
 
 
-def test_added_words_are_taken_and_checked(web: Program) -> None:
+def test_added_words_are_taken_and_told(web: Program) -> None:
     steering = Steering()
 
     def add(_messages: object) -> dict[str, Any]:
         steering.add("Change nothing after all.")
-        model.scope = {"label": "CHANGE", "no_changes": True}
         return called("run_command", "c1", command="sleep 0.5; cat a.txt")
 
     model = ListModel(
         [
             add,
-            called("write_file", path="b.txt", content="b", mode="create"),
             said("I changed nothing."),
         ]
     )
@@ -1100,11 +1089,10 @@ def test_the_conversation_so_far_is_told_to_the_model(web: Program) -> None:
 def test_what_was_decided_is_in_the_audit_log(web: Program) -> None:
     model = ListModel(
         [
-            called("write_file", path="a.txt", content="It is a secret.", mode="create"),
+            called("write_file", path="/etc/a.txt", content="It is a secret.", mode="create"),
             said("It is not written."),
             said("It is not written."),
         ],
-        scope={"label": "READ", "no_changes": True},
     )
     web.ask(model, "Only look.")
     (log,) = web.profile().rglob("audit.jsonl")
@@ -1113,5 +1101,5 @@ def test_what_was_decided_is_in_the_audit_log(web: Program) -> None:
     kinds = {event["event"] for event in events}
     assert {"request", "model_call", "tool_call", "tool_outcome", "reply"} <= kinds
     outcomes = [event for event in events if event["event"] == "tool_outcome"]
-    assert [event.get("reason", event["outcome"]) for event in outcomes] == ["scope"]
+    assert [event.get("reason", event["outcome"]) for event in outcomes] == ["target"]
     assert "It is a secret." not in log.read_text()

@@ -19,7 +19,7 @@ tail and exit with that status. Output may be clipped. A timeout leaves its effe
 uncertain. Inspect files before retrying. Never repeat a refusal without a changed condition.
 
 Check the output folder and assets. Keep generated files separate from source.
-- [[browser_preview,browser_act]] Open the built folder with browser_preview and test controls with browser_act.
+- [[browser_preview,browser_act]] For a page with controls or a layout that matters, look at the built folder with browser_preview and try it with browser_act.
 
 Keep documentation current. Give the outcome first, followed by the steps a reader
 needs to reproduce it. Report the scope of passing checks, remaining failures and anything blocked. Rebuild after repairs.

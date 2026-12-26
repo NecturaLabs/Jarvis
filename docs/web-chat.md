@@ -336,7 +336,7 @@ A page that needs scripts of its own is a hosted site.
 
 Ask Jarvis to build a website or a web app. A detailed report or plan is an
 [artifact](#artifacts-and-read-only-sharing) instead. The reply includes a private **Open site**
-link after verification. Only you can open it while signed in. To share with anyone who has
+link as soon as the site is built. Only you can open it while signed in. To share with anyone who has
 the link, request public sharing or choose **Make public** in **Sites**. A review or code sample
 does not create a site. A draft stays in Files.
 
@@ -350,12 +350,14 @@ When you stop a site or its time runs out, Jarvis reads in the chat that its lin
 reply said. Ask for it again and Jarvis hosts the same folder under a new link.
 
 Ask for changes in your own words, in any language: the title, address or folder of a site, or just "take it offline" for
-the site whose link the chat last gave you. Jarvis also makes a new site, or updates one that only you can open, without such
-words. If the chat has given you none, words without a name mean your only
+the site whose link the chat last gave you. Whatever only you can open, Jarvis makes, updates, renames, stops or restores
+as the work needs it. Only what others see takes your own words in the same request: opening a site to everyone, and any change
+to one that is open. If the chat has given you none, words without a name mean your only
 site, but never open it to everyone. "Make it public" also needs the site's name once the chat has changed files or run
 commands after it gave you the link. If Jarvis cannot tell which site you mean, it changes nothing, says so and asks. You can answer
 with the title alone. Visitors keep the last release while Jarvis works.
-A completed, verified build replaces it at the same address and keeps its audience.
+The new build replaces it at the same address and keeps its audience. For a site that others see, it is the build your
+words were about: if its files change after that, the update is left out and the reply says so.
 Ask for a draft if you want to decide when to update the link. To host a folder yourself,
 choose **Sites → New site** and select the output folder containing `index.html`.
 Use relative links and local assets. Bundle server-dependent features separately.
@@ -369,7 +371,10 @@ check the folder and its entry page, then retry.
 The server stores the current and preceding releases in `sites.sqlite3`. It copies
 linked static assets and embeds dependencies so sandboxed pages can load without
 access to account cookies. The limits are 1,000 files, 20 MiB per source file,
-64 MiB per build and 256 MiB of retained builds per account. Each HTML page served
+64 MiB per build and 256 MiB of retained builds per account. Files that only a comment or a string of a script
+names stay out, subtitles (`.vtt`) and pictures of an inline drawing come along. A page that asks a server while it is open,
+or that has a `base` tag, an `object` with data or a form with an action, is refused with a message that names it. A web app
+manifest is left out: it does nothing on a hosted page. Each HTML page served
 counts as a visit. Visits reset at midnight UTC. All bytes served count toward
 the hosting account’s hourly download allowance.
 
@@ -504,18 +509,14 @@ In a preview, `browser_act` accepts a fresh element reference, a key, horizontal
 wheel deltas, a viewport size, reload or an observation. A check compares the requested
 condition with page geometry, focus or dialog state. Page errors and failed resources appear
 with the observation. A passing command proves only its exit status. A page load cannot
-establish that a control works or that a backend accepted a transaction. The reply then says that the behavior was not
-verified, unless the page has nothing to try: no script, control, form or link to another of its pages. It also says that
-the output alone does not prove a build from current sources, if the page lies in a project or beside its sources. A screenshot alone
+establish that a control works or that a backend accepted a transaction. A screenshot alone
 does not establish that the model inspected the picture. After a repair, Jarvis can rebuild and repeat checks in the same request.
 The reply should identify any checks still missing or failing.
 
 The manifest identifies the served bytes. An external rebuild and a successful
 command provide separate evidence. Observations include a bounded sample of visible labels
 and selections. Jarvis can check whether focus is inside a dialog or on a selected
-control. A passing interaction only clears a failure for the same output, page, viewport,
-action, input and starting state. If the bounded record drops an unresolved check,
-the reply flags the gap.
+control.
 
 For each operation Jarvis records a result code, including stale reads, reviews,
 refusals, repeats, unsuccessful exits, timeouts, output limits and uncertain effects.
@@ -583,22 +584,16 @@ being written, a command reaches only hosts that were allowed when the last one 
 
 All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
 in a delivered page of the current file. Appending, replacing or deleting an existing file still
-requires a complete read. When the model first proposes a write or
-command, the server checks the request with the same model. The model identifies the requested actions, named project and any explicit request for sharing.
-The check cannot use workspace tools and does not see file contents or web results. It uses a
-temperature of zero for this decision, leaving reply settings alone. After you steer the request, the server checks again before the next proposed
-action. Each check counts toward usage.
+requires a complete read.
 
-The check blocks a command only if you asked for none. If you ruled out changes, a command runs with a
-read-only workspace, and Jarvis creates or edits no file. Else the whole workspace may change, whatever you asked. If the check cannot finish, commands and file
-changes go ahead within the limits it already found. Of sites, only one that nobody but you can open is then built or updated.
+Nothing is asked before an edit or a command: nobody but you sees the workspace, and nothing in it can reach outside your sandbox
+([ADR 0092](adr/0092-only-going-public-is-asked-about-on-web.md)). If you say that nothing may change, or only one file, the model keeps to that; no
+code stops it. Before a change of a site that others see, the server asks the same model which site your words mean and what they
+want done with it. That check cannot use tools and does not see file contents or web results. It counts toward usage.
 
-Naming a project folder limits nothing. Say that nothing outside the folder may change to confine file edits and commands
-to it.
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
 current failures or preview observations, not unrelated earlier checks.
-When you ask to run checks and change nothing, the command sees a read-only workspace and gets its
-own temporary folder. A refused file change fails on its own and leaves commands alone.
+A refused file change fails on its own and leaves commands alone.
 
 Before replacing a whole file, the model is told which lines would go and must make the same
 call again. A file made in this request, or a replacement that removes no line, needs no second look.

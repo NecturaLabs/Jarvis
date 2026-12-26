@@ -321,12 +321,33 @@ fn has_number(text: &str, is_phone: impl Fn(&[char]) -> bool) -> bool {
             start += 1;
             continue;
         };
-        if is_phone(&text[start..end]) {
+        if is_phone(&text[start..end]) && !is_public_number(&text, start, end) {
             return true;
         }
         start = end;
     }
     false
+}
+
+/// Whether the digits at `start` are an address on the internet, or the number of a paper at arXiv
+/// (`2412.12345`): the year, the month and a count. Nothing stands behind either that may belong to it.
+fn is_public_number(text: &[char], start: usize, end: usize) -> bool {
+    let written: String = text[start..end].iter().collect();
+    if let Ok(ip) = written.parse::<Ipv4Addr>() {
+        return is_public(ip.into()) && dotted(text).contains(&(start, end));
+    }
+    let Some((when, count)) = written.split_once('.') else {
+        return false;
+    };
+    let is_month = |month: &str| matches!(month.parse(), Ok(1..=12));
+    let is_ascii = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    let goes_on = text.get(end) == Some(&'.') && text.get(end + 1).copied().is_some_and(is_digit);
+    when.len() == 4
+        && matches!(count.len(), 4 | 5)
+        && is_ascii(when)
+        && is_ascii(count)
+        && is_month(&when[2..])
+        && !goes_on
 }
 
 /// Where the number that begins at `start` ends: after as many digits as a phone number may have,

@@ -975,7 +975,7 @@ impl Reads {
         if !*site {
             return false;
         }
-        let asks = self.beside.tools.finish(&replied.text, self.is_done, *site);
+        let asks = self.beside.tools.finish(&replied.text, *site);
         let is_asked = asks.await.is_ok();
         if !is_asked {
             self.nobody_knows(finished);

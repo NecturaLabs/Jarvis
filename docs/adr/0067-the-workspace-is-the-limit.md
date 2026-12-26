@@ -1,6 +1,6 @@
 # ADR: The workspace is the limit in Jarvis Web
 
-**Status:** accepted 2026-12-22
+**Status:** accepted 2026-12-22; [ADR 0092](0092-only-going-public-is-asked-about-on-web.md) removed the check of what a request may change
 **Date:** 2026-12-22
 **Amends:** [ADR 0042](0042-outside-text-steers-no-side-effect.md) and [ADR 0066](0066-web-workspace.md)
 

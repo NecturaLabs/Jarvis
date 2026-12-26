@@ -324,12 +324,6 @@
       "constraints",
       "goal"
     ],
-    "changes": [
-      "CHANGE",
-      "FILES",
-      "SHELL",
-      "UNFINISHED"
-    ],
     "documents": [
       "create_document",
       "edit_document",
@@ -338,17 +332,13 @@
       "redact_xlsx"
     ],
     "refused": {
-      "elsewhere": "This file is outside the only place where the user allowed changes. Report it, so they can say whether to include it.",
       "outside": "Only files in the user's workspace can change. Use a path inside it, without '..'.",
       "review": "Resolve the pending replacement first.",
-      "scope": "The user asked for no changes, so no path works in this request. Do not try another one. Say what you would change.",
-      "commands": "Bash did not start: the user asked for no commands in this request. Trying a different command cannot change this. Say it did not run; do not describe it as a Bash failure or claim it is queued.",
       "instruction": "Instructions were not changed. Keep this direction in this chat unless the user asks for a standing preference for future chats.",
       "exact": "Use the user's exact standing instruction; do not invent a note or removal.",
       "full": "Instructions are full. Saving this would remove another note.",
       "unsure": "This action may already have run. Reconcile the workspace before continuing.",
       "cancelled": "Stopped before it began."
-    },
-    "one_folder": "Only {folder} was writable, as the user asked."
+    }
   }
 }

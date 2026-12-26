@@ -359,9 +359,9 @@ def test_an_edit_or_command_waits_for_the_servers_yes(line: Line) -> None:
     def check(key: str, name: str, **args: object) -> dict[str, Any]:
         return {"type": "check", "id": key, "name": name, "args": args}
 
-    model = ListModel([], scope={"label": "READ", "no_changes": True})
+    model = ListModel([])
     line.ask(
-        check("k1", "write_file", path="/workspace/a.txt", content="x", mode="create"),
+        check("k1", "write_file", path="/etc/a.txt", content="x", mode="create"),
         {"wait": "checked"},
         check("k2", "run_command", command="ls"),
         {"wait": "checked"},
@@ -372,10 +372,9 @@ def test_an_edit_or_command_waits_for_the_servers_yes(line: Line) -> None:
     )
     write, command, other = line.told("checked")
     assert write["ok"] is False
-    assert (command["ok"], command["read_only"]) == (True, True)
-    assert other["id"] == "k3"
-    assert len(model.scopes) == 1
-    assert cast("dict[str, Any]", line.stats["intent"])
+    assert command["ok"] is True
+    assert (other["id"], other["ok"]) == ("k3", False)
+    assert model.scopes == []
 
 
 def _limited(line: Line, **chat: int) -> None:

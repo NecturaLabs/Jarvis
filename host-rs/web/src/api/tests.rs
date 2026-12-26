@@ -157,7 +157,6 @@ async fn a_request_changes_a_site_only_as_it_saw_it_and_once_its_work_is_done() 
             sites: seen.clone(),
             change: change.as_object().cloned().unwrap(),
             has_words_left: false,
-            has_tasks_left: false,
             is_stopped: Box::new(|| false),
         }
     };
@@ -172,12 +171,10 @@ async fn a_request_changes_a_site_only_as_it_saw_it_and_once_its_work_is_done() 
     let stops = json!({"action": "stop", "id": id, "revision": 2});
 
     let mut asked = proposal("a", stops.clone());
-    asked.has_tasks_left = true;
-    assert_eq!(api.end(&asked).unwrap(), says("tasks"));
     asked.has_words_left = true;
     assert_eq!(api.end(&asked).unwrap(), says("waiting"));
-    // Neither of them took the one change that a request has.
-    (asked.has_words_left, asked.has_tasks_left) = (false, false);
+    // That did not take the one change that a request has.
+    asked.has_words_left = false;
     asked.is_stopped = Box::new(|| true);
     assert_eq!(api.end(&asked).unwrap(), Receipt::default());
     assert_eq!(api.end(&asked).unwrap(), says("unconfirmed"));

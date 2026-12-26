@@ -402,8 +402,6 @@ pub struct Proposal {
     pub change: Object,
     /// The user added words that the request never took.
     pub has_words_left: bool,
-    /// Some task of its list is not done.
-    pub has_tasks_left: bool,
     /// Whether someone stopped the request, or nobody follows it any more.
     pub is_stopped: Box<dyn Fn() -> bool + Send + Sync>,
 }
@@ -522,7 +520,7 @@ impl Engines {
         let sites = self.sites.get().and_then(Weak::upgrade);
         let sites = sites.filter(|_| asked.compact.is_none()); // A summary has none.
         let owners = self.owners.clone();
-        let (listed, left) = (todos.clone(), stopped.clone());
+        let left = stopped.clone();
         inbox.read();
         let works = async move {
             let began = {
@@ -562,7 +560,6 @@ impl Engines {
                 sites: rows,
                 change,
                 has_words_left: !inbox.waiting().is_empty(),
-                has_tasks_left: has_open(&listed.lock().unwrap_or_else(PoisonError::into_inner)),
                 is_stopped: Box::new(move || {
                     stop.is_set() || *left.borrow() || left.has_changed().is_err()
                 }),
@@ -619,11 +616,6 @@ fn unconfirmed(error: &anyhow::Error) -> Receipt {
         site: None,
         may_be_made: true,
     }
-}
-
-fn has_open(todos: &Value) -> bool {
-    let mut rows = todos.as_array().into_iter().flatten();
-    rows.any(|row| row["status"] != "completed")
 }
 
 fn adds(said: &mut Value, words: &str) {

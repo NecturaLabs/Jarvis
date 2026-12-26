@@ -59,11 +59,20 @@ impl Sites for Api {
 
     /// Makes it once, and only as the user saw it.
     fn end(&self, asked: &Proposal) -> anyhow::Result<Receipt> {
-        if asked.has_words_left {
+        let change = &asked.change;
+        let id = change.get("id").filter(|id| !id.is_null());
+        let rows = asked.sites.as_array().map_or(&[][..], Vec::as_slice);
+        let row = id.and_then(|id| rows.iter().find(|row| row["id"] == *id));
+        // What others see waits for the words that the request never took: they may take it back.
+        let is_public = change
+            .get("action")
+            .is_some_and(|action| action == "public")
+            || change
+                .get("visibility")
+                .is_some_and(|shown| shown == "public")
+            || row.is_some_and(|row| row["visibility"] != "private");
+        if is_public && asked.has_words_left {
             return Ok(says("waiting"));
-        }
-        if asked.has_tasks_left {
-            return Ok(says("tasks"));
         }
         let sites = &self.hosting.sites;
         if !sites.claim(&asked.profile, &asked.request)? {
@@ -73,13 +82,9 @@ impl Sites for Api {
         if is_stopped() {
             return Ok(Receipt::default());
         }
-        let change = &asked.change;
         let Some(action) = change.get("action").and_then(Value::as_str) else {
             return Ok(says("conflict"));
         };
-        let id = change.get("id").filter(|id| !id.is_null());
-        let rows = asked.sites.as_array().map_or(&[][..], Vec::as_slice);
-        let row = id.and_then(|id| rows.iter().find(|row| row["id"] == *id));
         let is_as_seen = match row {
             Some(row) => {
                 let revision = change.get("revision").unwrap_or(&Value::Null);
@@ -173,9 +178,21 @@ impl Api {
             body.insert("action".to_owned(), does.into());
         }
         body.entry("revision").or_insert(Value::Null);
-        match self.site_of(wish.profile, id)? {
-            Ok(site) => self.changed(wish, &site, &body),
-            Err(said) => Ok(Err(said)),
+        let site = match self.site_of(wish.profile, id)? {
+            Ok(site) => site,
+            Err(said) => return Ok(Err(said)),
+        };
+        let made = self.changed(wish, &site, &body)?;
+        let Some(shown) = change.get("visibility").filter(|_| action == "build") else {
+            return Ok(made);
+        };
+        // It is updated, and opened to everyone with the same words.
+        match made {
+            Ok((site, _)) if *shown != site.visibility => {
+                let body = json!({"revision": site.revision, "visibility": shown});
+                self.changed(wish, &site, body.as_object().unwrap_or(&Map::new()))
+            }
+            made => Ok(made),
         }
     }
 

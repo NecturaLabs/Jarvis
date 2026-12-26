@@ -77,7 +77,7 @@ impl Decides {
         if let Some(why) = enough(&self.lookups, kept, name).await {
             return no(why, "blocked"); // The model need not read the user's words for this.
         }
-        let allowed = self.allowed.answer(name, args).await;
+        let allowed = self.allowed.answer(name, args);
         if allowed["ok"] != true {
             return allowed;
         }
@@ -139,7 +139,7 @@ impl Checks {
         self.decides.network.rests();
     }
 
-    /// Puts a question. The model may be asked for the answer, which `next` gives.
+    /// Puts a question. `next` gives the answer.
     pub fn begin(&mut self, question: String, name: String, args: Object) -> Result<(), Refused> {
         if self.asked.len() >= MOST || self.asked.values().any(|open| *open == question) {
             return Err(Refused);

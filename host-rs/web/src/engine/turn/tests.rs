@@ -844,23 +844,6 @@ async fn two_open_questions_with_one_name_end_the_request() {
 }
 
 #[tokio::test]
-async fn a_command_that_waits_for_its_yes_at_a_stop_takes_no_place() {
-    let place = Place::new(&asks(1, "while :; do take; done")).await;
-    let line = Line {
-        is_busy: true,
-        ..Line::default()
-    };
-    let (end, _) = place.ends_in(line, place.asked(), Some("model_wait")).await;
-    assert_eq!(end, How::Stopped { memory: None });
-    // A no may still reach the engine while it has its last words.
-    let heard = place.heard();
-    let mut answers = heard.iter().filter(|line| line["type"] == "checked");
-    assert!(answers.all(|line| line["ok"] == false && line["reason"] == "cancelled"));
-    let counted = place.folder.path().join("p1/state/jarvis/actions.json");
-    assert!(!counted.exists());
-}
-
-#[tokio::test]
 async fn a_call_ends_once_however_often_that_is_told() {
     let call = r#"{"index": 0, "id": "c1", "type": "function", "function": {"name": "run_command", "arguments": "{\"command\": \"make\"}"}}"#;
     let ends = r#"say '"type": "event", "event": {"type": "result", "id": "c1", "outcome": "ok", "text": "made"}'"#;
@@ -1007,7 +990,7 @@ async fn a_tool_that_changes_something_runs_as_often_as_it_has_places() {
 }
 
 #[tokio::test]
-async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
+async fn work_that_may_have_gone_wrong_is_kept_as_unfinished() {
     for (seen, is_good) in [
         (json!({}), true),
         (json!({"uncertain": true}), false),
@@ -1027,21 +1010,19 @@ async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
         let seen = seen.as_object().cloned().unwrap();
         proof.as_object_mut().unwrap().extend(seen);
         let proof = format!(r#"At noon.", "proof": {proof}"#);
-        let engine = DONE.replace("At noon.\"", &proof);
+        let done = DONE.replace("At noon.\"", &proof);
+        let engine = asks(1, &format!("take\n{done}"));
         let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
         let (end, _) = place.ends(place.asked(), None).await;
         let How::Reply(reply) = end else {
             panic!("{end:?}");
         };
         assert!(reply.text.ends_with("It is there."), "{}", reply.text);
-        let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
-        let mut told = told
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap());
-        let finish = told.find(|line| line.get("finish").is_some());
-        let finish = finish.unwrap();
-        assert_eq!(finish["complete"], is_good, "{proof}");
-        assert_eq!(finish["site"], true);
+        let session = place.asked().session;
+        let record = format!("p1/state/jarvis/checks/{session}.json");
+        let record = fs::read_to_string(place.folder.path().join(record)).unwrap();
+        let record: Value = serde_json::from_str(&record).unwrap();
+        assert_eq!(record["unfinished_goal"] == "", is_good, "{proof}");
     }
 }
 

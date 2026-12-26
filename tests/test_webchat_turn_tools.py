@@ -255,7 +255,6 @@ def test_the_tools_hear_what_the_engines_own_read(beside: Asks) -> None:
     told = beside.ask(
         called("read_file", path="notes/tides.md"),
         called("run_command", command="echo https://b.example/2"),
-        allows("CHANGE"),
         uses("tide_table", gives=gives()),
         said("At noon."),
         words="Run it, see https://c.example/3",
@@ -368,22 +367,17 @@ def test_the_tools_ask_what_the_words_allow_and_where_a_link_may_lead(
 CHANGE = {"id": "s1", "name": "Tides", "action": "update"}
 
 
-@pytest.mark.parametrize("complete", [True, False, None])
-def test_what_the_tools_did_of_a_site_is_kept_and_the_reply_told_as_it_is(
-    beside: Asks, complete: bool | None
+def test_what_the_tools_did_of_a_site_is_kept_and_nobody_is_asked_whether_it_is_done(
+    beside: Asks,
 ) -> None:
-    how = {"notes": ["Checked it.", 5], "checked": True, "site_change": CHANGE}
-    asks = [{"verify": "All done?"}, {"verify": "And now?"}]
-    finishes(beside, asks=asks if complete is not None else [], **how)
-    says = {**called("site_completion", "v", complete=complete), "content": None}
+    finishes(beside, notes=["Checked it.", 5], checked=True, site_change=CHANGE)
     told = beside.ask(
         uses("site_manage", gives=gives("Ready.", origin="own")), said("It is there."),
-        *([says] if complete is not None else []), words="Make a site.", turn=owner(),
+        words="Make a site.", turn=owner(),
     )  # fmt: skip
     (finish,) = [one for one in told.tools if "finish" in one]
-    assert (finish["complete"], finish["site"]) == (True, True)
-    verified = [one["verified"] for one in told.tools if "verified" in one]
-    assert verified == ([] if complete is None else [complete, False])
+    assert finish["site"] is True
+    assert len(told.asked) == 2
     assert told.site_change == CHANGE
     assert told.ended.startswith("It is there.")
     assert "Checked it." not in told.ended
@@ -477,17 +471,14 @@ def test_words_that_are_added_while_a_call_is_judged_reach_the_next_one(beside: 
     assert ["At the pier." in asked for asked in looks] == [False, True]
 
 
-def test_what_is_added_changes_what_may_be_done(beside: Asks) -> None:
+def test_what_is_added_is_told_before_the_next_step(beside: Asks) -> None:
     told = beside.ask(
-        called("run_command", command="touch one"), allows("CHANGE"),
-        called("run_command", "c2", command="touch two"),
-        called("run_command", "c3", command="touch two"),
-        allows("READ", no_changes=True, limit_words="change nothing more"),
-        said("I left it."),
-        words="Make one and two.", turn=owner(), adds={3: "No, stop: change nothing more."},
+        called("run_command", command="touch one"), called("list_files", "c2"),
+        said("I left the other."),
+        words="Make one and two.", turn=owner(), adds={2: "No, stop: change nothing more."},
     )  # fmt: skip
     assert "one" in told.files
-    assert "two" not in told.files
+    assert "change nothing more" in told.asked[-1]
 
 
 def was_called(workspace: Path) -> bool:
@@ -517,9 +508,12 @@ STOPS: dict[str, tuple[list[Any], dict[str, Any]]] = {
         {"stops": was_called},
     ),
     "a verdict": ([uses("web_search", query="tides", gives=gives())], {"stops": 2}),
-    "what the words allow": ([called("run_command", command="ls")], {"stops": 2}),
+    "what the words allow": (
+        [uses("tide_table", asks=[{"scope": 1}], gives=gives())],
+        {"stops": 2},
+    ),
     "a command": (
-        [called("run_command", command="touch began; sleep 60"), allows("CHANGE")],
+        [called("run_command", command="touch began; sleep 60")],
         {"stops": has_begun},
     ),
     "the end of a site": (

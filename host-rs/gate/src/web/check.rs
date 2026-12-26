@@ -254,7 +254,7 @@ impl Check {
     }
 
     /// The model is free.
-    pub fn turn(&mut self, now: &Now, is_file: impl Fn(&str) -> bool) -> Step {
+    pub fn turn(&mut self, now: &Now) -> Step {
         let Some(mut asking) = self.asking.take() else {
             return Step::Done(READ.into());
         };
@@ -266,13 +266,13 @@ impl Check {
             return self.ended(&asking, UNFINISHED.into(), now);
         }
         asking.deadline_s = now.clock_s + seconds;
-        self.ask(asking, now, is_file)
+        self.ask(asking, now)
     }
 
-    fn ask(&mut self, asking: Asking, now: &Now, is_file: impl Fn(&str) -> bool) -> Step {
+    fn ask(&mut self, asking: Asking, now: &Now) -> Step {
         let seconds = now.left_s.min(asking.deadline_s - now.clock_s);
         if seconds <= 0.0 {
-            return self.judged(asking, UNFINISHED.into(), now, is_file);
+            return self.judged(asking, UNFINISHED.into(), now);
         }
         self.count("calls", 1);
         let question = self.question(&asking.words);
@@ -311,9 +311,8 @@ impl Check {
         })
     }
 
-    /// The model answered, or did not. `is_file` says whether a path below the user's folder is a file,
-    /// and no link to one.
-    pub fn answered(&mut self, reply: &Reply, now: &Now, is_file: impl Fn(&str) -> bool) -> Step {
+    /// The model answered, or did not.
+    pub fn answered(&mut self, reply: &Reply, now: &Now) -> Step {
         let Some(mut asking) = self.asking.take() else {
             return Step::Done(READ.into());
         };
@@ -331,7 +330,7 @@ impl Check {
         let same = now.words == asking.words;
         if self.metrics["status"] == "cutoff" && time && !now.cancelled && same && !asking.again {
             asking.again = true;
-            return self.ask(asking, now, is_file);
+            return self.ask(asking, now);
         }
         if let Some(status) = interrupted(now, Some(asking.deadline_s)) {
             self.note(status);
@@ -340,7 +339,7 @@ impl Check {
             self.note("invalid");
             label = UNFINISHED.into();
         }
-        self.judged(asking, label, now, is_file)
+        self.judged(asking, label, now)
     }
 
     /// The label in an answer of the model; what else it read goes into the candidate.
@@ -374,13 +373,7 @@ impl Check {
     }
 
     /// Binds what the model claims to the user's words.
-    fn judged(
-        &mut self,
-        mut asking: Asking,
-        mut label: String,
-        now: &Now,
-        is_file: impl Fn(&str) -> bool,
-    ) -> Step {
+    fn judged(&mut self, mut asking: Asking, mut label: String, now: &Now) -> Step {
         unlimited(&mut asking.candidate, &asking.words, &self.unfinished);
         if self.metrics["status"] == *label.to_lowercase() {
             let candidate = &mut asking.candidate;
@@ -396,7 +389,6 @@ impl Check {
             self.work.task = std::mem::take(candidate);
             self.work.task.set("words", &*asking.words);
             self.work.task.set("scope", &*label);
-            self.work.bind_target(is_file);
         } else {
             // Words added meanwhile void the label, not a limit already set.
             for limit in &FACTS.web.limits {

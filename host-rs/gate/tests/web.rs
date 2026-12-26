@@ -72,10 +72,7 @@ fn nothing_goes_on_without_a_question_that_was_asked() {
         clock_s: 0.0,
     };
     let answer = Reply::Said(json!({}));
-    for step in [
-        check.turn(&now, |_| true),
-        check.answered(&answer, &now, |_| true),
-    ] {
+    for step in [check.turn(&now), check.answered(&answer, &now)] {
         assert!(matches!(step, Step::Done(label) if label == "READ"));
     }
     assert_eq!(check.work.task, Task::default());
@@ -105,12 +102,12 @@ fn a_second_call_is_not_let_through_while_the_model_is_asked() {
     let now = at("Only look. Change nothing.");
     assert!(matches!(check.begin(&now), Step::TakeTurn));
     assert!(matches!(check.begin(&now), Step::TakeTurn));
-    assert!(matches!(check.turn(&now, |_| false), Step::Ask { .. }));
+    assert!(matches!(check.turn(&now), Step::Ask { .. }));
     assert!(matches!(check.begin(&now), Step::TakeTurn));
-    assert!(matches!(check.turn(&now, |_| false), Step::Ask { .. }));
+    assert!(matches!(check.turn(&now), Step::Ask { .. }));
     let answer =
         says(&json!({"label": "READ", "no_changes": true, "limit_words": "Change nothing"}));
-    let done = check.answered(&answer, &now, |_| false);
+    let done = check.answered(&answer, &now);
     assert!(matches!(done, Step::Done(label) if label == "READ"));
     // What was decided about these words holds, and the model is not asked again.
     assert!(matches!(check.begin(&now), Step::Done(label) if label == "READ"));
@@ -131,59 +128,20 @@ fn an_answer_that_comes_late_counts_as_none() {
     };
     let mut check = Check::new(Work::default(), &[], ("", ""), 600.0);
     check.begin(&when(0.0));
-    assert_eq!(asks(check.turn(&when(0.0), |_| false)), 12.0);
+    assert_eq!(asks(check.turn(&when(0.0))), 12.0);
     // What it is asked again has only the time that is left.
-    assert_eq!(asks(check.answered(&cut, &when(4.0), |_| false)), 8.0);
-    let done = check.answered(&late, &when(13.0), |_| false);
+    assert_eq!(asks(check.answered(&cut, &when(4.0))), 8.0);
+    let done = check.answered(&late, &when(13.0));
     assert!(matches!(done, Step::Done(label) if label == "UNFINISHED"));
     assert_eq!(check.metrics["status"], "timeout");
     // A model with less patience than the check is asked for no longer than that.
     for (clock_s, status) in [(1.9, "failed"), (2.1, "timeout")] {
         let mut check = Check::new(Work::default(), &[], ("", ""), 2.0);
         check.begin(&when(0.0));
-        assert_eq!(asks(check.turn(&when(0.0), |_| false)), 2.0);
-        let done = check.answered(&Reply::Failed, &when(clock_s), |_| false);
+        assert_eq!(asks(check.turn(&when(0.0))), 2.0);
+        let done = check.answered(&Reply::Failed, &when(clock_s));
         assert!(matches!(done, Step::Done(label) if label == "UNFINISHED"));
         assert_eq!(check.metrics["status"], status, "{clock_s}");
-    }
-}
-
-#[test]
-fn a_folder_is_found_in_the_longest_words() {
-    let work = Work {
-        root: "/workspace".into(),
-        ..Work::default()
-    };
-    let mut check = Check::new(work, &[], ("", ""), 600.0);
-    let words = format!("{}Fix it in shop.", "a ".repeat(400_000));
-    let now = at(&words);
-    check.begin(&now);
-    check.turn(&now, |_| false);
-    let answer = says(&json!({"label": "CHANGE", "project": "shop"}));
-    check.answered(&answer, &now, |_| false);
-    assert_eq!(check.work.project(), "shop");
-    check.work.task.set("only_project", "yes");
-    assert!(check.work.in_project("shop/config.json"));
-    assert!(!check.work.in_project("other/config.json"));
-}
-
-#[test]
-fn a_limit_to_a_folder_outlives_a_claim_that_is_dropped() {
-    for claim in [
-        json!({"label": "CHANGE", "project": "shop", "only_project": true, "continuation": true}),
-        json!({"label": "CHANGE", "project": "store", "only_project": true}),
-    ] {
-        let work = Work {
-            root: "/workspace".into(),
-            ..Work::default()
-        };
-        let mut check = Check::new(work, &[], ("", ""), 600.0);
-        let now = at("Go on, but change nothing outside shop.");
-        check.begin(&now);
-        check.turn(&now, |_| false);
-        check.answered(&says(&claim), &now, |_| false);
-        assert!(check.work.in_project("shop/index.html"), "{claim}");
-        assert!(!check.work.in_project("notes.md"), "{claim}");
     }
 }
 
@@ -205,8 +163,8 @@ fn only_a_limit_that_the_user_said_stops_anything() {
         let mut check = Check::new(Work::default(), &history, (&left, &left), 600.0);
         let now = at(words);
         check.begin(&now);
-        check.turn(&now, |_| false);
-        check.answered(&says(&claim), &now, |_| false);
+        check.turn(&now);
+        check.answered(&says(&claim), &now);
         let is = |limit| check.work.task.is(limit);
         (is("no_commands"), is("no_changes"))
     };
@@ -267,40 +225,37 @@ fn only_a_page_among_the_artifacts_is_misplaced() {
 }
 
 #[test]
-fn a_limit_that_names_no_folder_holds_to_what_the_user_named() {
-    let limited = |words: &str| {
-        let mut work = Work {
-            root: "/srv/files".into(),
-            ..Work::default()
-        };
-        work.task.set("words", words);
-        work.task.set("only_project", "yes");
-        work
+fn what_the_words_rule_out_stops_no_edit_and_no_command() {
+    let mut work = Work {
+        root: "/srv/files".into(),
+        ..Work::default()
     };
-    let may = |work: &Work, tool: &str, args: Value| {
-        let answer = work.answer(tool, args.as_object().unwrap());
-        (answer["ok"] == true, answer["read_only"] == true)
-    };
-    let one = limited("Change only plans/notes.md, nothing else.");
-    let write = |path: &str| json!({"path": path, "content": "x"});
+    for limit in ["no_changes", "no_commands", "only_project"] {
+        work.task.set(limit, "yes");
+    }
+    let answer = |tool: &str, args: Value| work.answer(tool, args.as_object().unwrap());
     assert_eq!(
-        may(&one, "write_file", write("plans/notes.md")),
-        (true, false)
+        answer("run_command", json!({"command": "make"})),
+        json!({"ok": true})
     );
-    for path in ["plans/other.md", "shop/index.html", "."] {
+    let write = |path: &str| json!({"path": path, "content": "x"});
+    for path in ["notes.md", "/workspace/shop/index.html", "a/b.txt"] {
         assert_eq!(
-            may(&one, "write_file", write(path)),
-            (false, false),
+            answer("write_file", write(path)),
+            json!({"ok": true}),
             "{path}"
         );
     }
-    let command = || json!({"command": "make"});
-    assert_eq!(may(&one, "run_command", command()), (true, true));
-
-    let all = limited("Change files only in /workspace.");
-    assert_eq!(
-        may(&all, "write_file", write("shop/index.html")),
-        (true, false)
-    );
-    assert_eq!(may(&all, "run_command", command()), (true, false));
+    for path in [
+        "../notes.md",
+        "/etc/hosts",
+        "a/../b.txt",
+        "shop/../../notes.md",
+    ] {
+        assert_eq!(
+            answer("write_file", write(path))["reason"],
+            "target",
+            "{path}"
+        );
+    }
 }

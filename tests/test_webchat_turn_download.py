@@ -107,16 +107,13 @@ def test_a_download_ends_as_it_did(sites: Asks, args: dict[str, Any], event: str
     assert event in [row["event"] for row in told.audit]
 
 
-@pytest.mark.parametrize("ruled_out", [False, True])
-@pytest.mark.parametrize("scope", ["READ", "COMMAND", "SHELL", "FILES", "PREFERENCE"])
-def test_a_download_is_made_unless_the_user_ruled_out_changes(
-    sites: Asks, scope: str, *, ruled_out: bool
-) -> None:
+def test_a_download_is_made_without_a_question_what_the_words_allow(sites: Asks) -> None:
     told = sites.ask(
         fetches(), said("Look at the steps."), words=WORDS,
-        scope=allows(scope, no_changes=ruled_out, limit_words="Save"), turn=owner(),
+        scope=allows("READ", no_changes=True, limit_words="Save"), turn=owner(),
     )  # fmt: skip
-    assert bool(told.files) != ruled_out
+    assert told.files
+    assert not [asked for asked in told.asked if "workspace_intent" in asked]
 
 
 def test_a_file_that_a_text_named_is_written_all_the_same(sites: Asks) -> None:

@@ -216,6 +216,7 @@
     "webm": "video/webm",
     "mp3": "audio/mpeg",
     "wav": "audio/wav",
+    "vtt": "text/vtt",
     "pdf": "application/pdf"
   },
   "web_setting": {
@@ -359,22 +360,6 @@
     "donut": {},
     "scatter": {}
   },
-  "web_project_files": [
-    "CMakeLists.txt",
-    "Cargo.toml",
-    "Gemfile",
-    "Makefile",
-    "_config.yml",
-    "composer.json",
-    "deno.json",
-    "go.mod",
-    "hugo.toml",
-    "mkdocs.yml",
-    "package.json",
-    "pubspec.yaml",
-    "pyproject.toml",
-    "tsconfig.json"
-  ],
   "web_writers": [
     "artifact_create",
     "artifact_delete",

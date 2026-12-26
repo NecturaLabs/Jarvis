@@ -515,22 +515,10 @@ def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
     assert origins == ["web", "web"]
 
 
-@pytest.mark.parametrize(
-    ("scope", "written"),
-    [
-        ({"label": "CHANGE"}, ["all", "shop/one", "new.txt"]),
-        ({"label": "READ"}, ["all", "shop/one", "new.txt"]),
-        ({"label": "CHANGE", "no_commands": True}, ["new.txt"]),
-        ({"label": "CHANGE", "no_changes": True}, []),
-        ({"label": "CHANGE", "project": "shop", "only_project": True}, ["shop/one"]),
-    ],
-)
-def test_what_the_user_ruled_out_does_not_happen(
-    place: tuple[EngineSandbox, Path],
-    monkeypatch: pytest.MonkeyPatch,
-    scope: dict[str, object],
-    written: list[str],
+def test_nobody_is_asked_before_an_edit_or_a_command(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """What the user rules out is for the model to keep to, which has their words."""
     sandbox, profile = place
     workspace = sandbox.workspaces.mount("p1")
     (workspace / "shop").mkdir()
@@ -543,14 +531,12 @@ def test_what_the_user_ruled_out_does_not_happen(
             ),
             said("That is it."),
         ],
-        scope=scope,
+        scope={"label": "READ", "no_changes": True},
     )
     _ask(sandbox, profile, with_model(monkeypatch, model), "Look at shop only and change it.")
-    found = [str(p.relative_to(workspace)) for p in workspace.rglob("*") if p.is_file()]
-    found = [name for name in found if not name.startswith((".tmp", "tides"))]
-    assert sorted(found) == sorted(written)
-    assert (workspace / "tides.docx").exists() == ("new.txt" in written)
-    assert [asked["request"] for asked in model.scopes] == ["Look at shop only and change it."]
+    made = ("all", "new.txt", "shop/one", "tides.docx")
+    assert all((workspace / name).is_file() for name in made)
+    assert model.scopes == []
 
 
 def test_pictures_reach_the_model_and_the_workspace(

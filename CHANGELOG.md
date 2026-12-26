@@ -367,6 +367,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   uploads and downloads. Commands use at most three quarters of the processors and give way to your desktop. A
   tester's commands may open 300 connections a minute and use one hour of processor time an hour; past a limit
   the command is stopped, and Jarvis says why.
+- Jarvis Web asks nothing any more before it edits files or runs commands in your workspace, and it hosts a private site as
+  soon as it is built, without a preview or a check of the work first. Only what others see takes your own words: opening a
+  site to everyone, and any change to one that is open. "Go on" now also continues work in which nothing was asked
+  ([ADR 0092](docs/adr/0092-only-going-public-is-asked-about-on-web.md)).
 - `/compact` in Jarvis Web, typed or by its button, is now done by the engine as in the terminal client: up to ten minutes,
   longer notes, checked for their headings, and your words after `/compact` come before the usual rules.
 - Jarvis Web keeps up to 4 MiB of one reply's work for the next request, 256 KiB before, and sends up to 24 MiB of them.
@@ -1631,6 +1635,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web hosts sites that it refused without need: ones with words like "fetch (" or "from 'Bob'" in a text or a
+  comment of a script, a `srcset` that holds its pictures, subtitles, and icons or styles whose `rel` is written in another
+  way. What is refused is named: a request to a server, or a tag that a site may not have.
+- After Jarvis has read a page, a search for a public IP address or an arXiv number is no longer refused as a phone number.
 - Jarvis Web knew the files it wrote in a chat only from a summary, so the first summary left older ones out. It also tried
   to summarize the same history with every request after that had failed.
 - Jarvis Web summarized a long chat again and again. A summary was lost when its request was stopped or failed, and

@@ -382,19 +382,13 @@ impl From<events::Unheard> for Ends {
 /// Answers what the tools beside the engine ask.
 struct Asked {
     allowed: Arc<Allowed>,
-    calls: Arc<Calls>,
     /// None: nobody judges where the owner's own requests go.
     judge: Option<Arc<Judge>>,
-    words: String,
 }
 
 impl Answers for Asked {
     fn scope(&self) -> Later<'_, (String, Object)> {
         Box::pin(self.allowed.scope())
-    }
-
-    fn is_complete<'a>(&'a self, reply: &'a str) -> Later<'a, bool> {
-        Box::pin(self.calls.is_site_complete(&self.words, reply))
     }
 
     fn follow(&self, addresses: Vec<String>) -> Later<'_, Vec<String>> {
@@ -738,9 +732,7 @@ impl<'a> Run<'a> {
         let downloads = Downloading::new(downloads);
         let answers = Asked {
             allowed,
-            calls: calls.clone(),
             judge: judge.clone(),
-            words: asked.words.clone(),
         };
         let starts = server.programs.tools(asked, tools_say);
         let (tools, tools_said) = self.tools(window, started, starts, answers);
