@@ -748,7 +748,6 @@ def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
         "ubuntu-24.04",
         "ubuntu-24.04-arm",
         "macos-latest",
-        "macos-15-intel",
         "windows-latest",
         "windows-11-arm",
     }
@@ -758,7 +757,7 @@ def test_web_client_builds_fetch_complete_history() -> None:
     workflow = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
     assert "github.run_number" not in workflow
     builds = jobs(parse(workflow))
-    assert len(builds) == 6
+    assert len(builds) == 5
     for job in builds.values():
         checkout = next(
             step

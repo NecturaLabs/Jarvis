@@ -1,11 +1,11 @@
 #!/bin/sh
-# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/5a17e13c2f85ae47d4645fab84030ce898ef4d10
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/1174bad530c17e36ecb57a8bdd62f01462cd8312
 set -eu
 umask 077
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) target=x86_64-unknown-linux-musl ;;
   Linux:aarch64 | Linux:arm64) target=aarch64-unknown-linux-musl ;;
-  Darwin:x86_64) target=x86_64-apple-darwin ;;
+  Darwin:x86_64) echo "There are no new Jarvis builds for Macs with an Intel processor for now." >&2; exit 1 ;;
   Darwin:arm64) target=aarch64-apple-darwin ;;
   *) echo "Jarvis requires Linux or macOS on x64 or ARM64." >&2; exit 1 ;;
 esac

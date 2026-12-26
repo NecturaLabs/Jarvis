@@ -104,10 +104,12 @@ def _copy_voice_demos(out: Path) -> str:
 
 
 CLIENT = Path(__file__).with_name("web-client")
-TARGETS = tuple(
-    f"{arch}-{platform}"
-    for arch in ("aarch64", "x86_64")
-    for platform in ("unknown-linux-musl", "apple-darwin", "pc-windows-msvc")
+TARGETS = (  # Macs with an Intel processor are paused (2026-12-26); they keep the build they have
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-musl",
+    "x86_64-pc-windows-msvc",
 )
 
 
@@ -135,7 +137,7 @@ def _binary(page: str, path: Path) -> bytes:
 
 
 def _installers(api: str, page: str, out: Path, client_dir: Path | None) -> str:
-    """Bundle the six verified binaries and generate the two platform installers.
+    """Bundle the verified binaries and generate the two platform installers.
 
     Raises:
         ValueError: an origin or client digest is invalid.
