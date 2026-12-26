@@ -9,7 +9,7 @@ use jarvis_contracts::TEXTS;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -321,6 +321,61 @@ impl Edit {
     }
 }
 
+/// How much of the rest of a file is in a text that was sent for one passage of it. Only a text that
+/// begins and ends as the file does counts, or a passage that shares lines with the rest would.
+#[derive(PartialEq)]
+enum Repeats {
+    Nothing,
+    Most,
+    All,
+}
+
+fn repeats(prefix: &str, suffix: &str, content: &str) -> Repeats {
+    fn lines(text: &str) -> impl DoubleEndedIterator<Item = &str> {
+        text.lines().map(str::trim_end).filter(|l| !l.is_empty())
+    }
+    let (first, last) = (lines(prefix).next(), lines(suffix).next_back());
+    let told = |line: &&str| line.chars().filter(|c| c.is_alphanumeric()).count() > 2;
+    let rest = || lines(prefix).chain(lines(suffix));
+    if first.is_some_and(|line| lines(content).next() != Some(line))
+        || last.is_some_and(|line| lines(content).next_back() != Some(line))
+        || rest().filter(told).count() < 3
+    {
+        return Repeats::Nothing;
+    }
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in lines(content) {
+        *left.entry(line).or_default() += 1;
+    }
+    let (mut kept, mut all) = (0, 0);
+    for line in rest() {
+        all += 1;
+        if let Some(times) = left.get_mut(line).filter(|times| **times > 0) {
+            *times -= 1;
+            kept += 1;
+        }
+    }
+    if kept == all {
+        Repeats::All
+    } else if kept * 2 > all {
+        Repeats::Most
+    } else {
+        Repeats::Nothing
+    }
+}
+
+/// Whether a new text has none of the words of the old one, which had some.
+fn keeps_nothing(old: &str, new: &str) -> bool {
+    let words = |text: &str| -> HashSet<String> {
+        let text = text.to_lowercase();
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let long = words.filter(|word| word.len() > 2);
+        long.map(str::to_owned).collect()
+    };
+    let old = words(old);
+    !old.is_empty() && old.is_disjoint(&words(new))
+}
+
 impl Local {
     fn edit(
         &mut self,
@@ -408,6 +463,7 @@ impl Local {
             return Err(Error::invalid("File is read-only."));
         }
         let mut restored = None;
+        let mut emptied = false;
         let mut after = match (old, mode) {
             (None, "create" | "write") => content.to_owned(),
             (None, _) => return Err(Error::invalid("Read an existing file first.")),
@@ -498,18 +554,29 @@ impl Local {
                     && (prefix.contains('\n') || find.starts_with('\n')))
                     || (!suffix.trim().is_empty()
                         && (suffix.contains('\n') || find.ends_with('\n')));
-                let suffix = suffix.trim_end();
-                let candidate = content.trim_end();
-                if repeats_lines
-                    && candidate.starts_with(prefix)
-                    && candidate.ends_with(suffix)
-                    && candidate.len() >= prefix.len() + suffix.len()
-                {
+                let (end, blank) = suffix.split_at(suffix.trim_end().len());
+                let whole = content.trim_end();
+                let same = repeats_lines
+                    && whole.starts_with(prefix)
+                    && whole.ends_with(end)
+                    && whole.len() >= prefix.len() + end.len();
+                let repeated = repeats(prefix, suffix, whole);
+                if same || repeated == Repeats::All {
+                    // The whole new file came along with the passage, and nothing around that is lost.
+                    format!("{whole}{blank}")
+                } else if repeated == Repeats::Most {
                     return Err(Error::invalid(
                         const { TEXTS.at("edit").at("repeats_file").words() },
                     ));
+                } else {
+                    // What stands before the passage in its first line, and after it in its last.
+                    let before = prefix.rsplit('\n').next().unwrap_or_default();
+                    let after = suffix.split('\n').next().unwrap_or_default();
+                    let lines = before.trim().is_empty()
+                        && (find.ends_with('\n') || after.trim().is_empty());
+                    emptied = lines && !content.trim().is_empty() && keeps_nothing(find, content);
+                    s.replacen(find, content, 1)
                 }
-                s.replacen(find, content, 1)
             }
             _ => {
                 return Err(Error::invalid(
@@ -624,6 +691,8 @@ impl Local {
         let bytes = edit.after.len();
         let note = if append || edit.before.is_none() {
             r#"To continue use the same path, "mode":"append" and only the next content. Omit find and revision."#
+        } else if emptied {
+            const { TEXTS.at("edit").at("nothing_kept").words() }
         } else {
             ""
         };

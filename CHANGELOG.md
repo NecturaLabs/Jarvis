@@ -44,6 +44,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Writing what a file holds already is no failure any more.
 - Jarvis reads code with its angle brackets as they are. They came as `&lt;` and `&gt;`, which it copied into edits that then failed.
   Only what could end the quoted text or pass for a part of the chat is still changed.
+- An edit that sends the whole new file along with the passage to change is carried out, where it was refused or put the file into itself.
+  One that leaves nothing of a line says so to Jarvis. It once replaced an entry of a list when it meant to add one, and reported
+  that it had added it.
 - Results in the terminal client carry shorter notes. A long revision number stood under each file, list and search, and under each
   command that its exit code verifies little and that no file changed. That note once made Jarvis write a file a second time.
 - In the terminal client a command that Jarvis starts in the background shows its first words at once, or that it failed. Waiting for a

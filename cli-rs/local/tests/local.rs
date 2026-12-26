@@ -1878,24 +1878,90 @@ fn guide_pages_match_the_requested_variant_and_recheck_access() {
 }
 
 #[test]
-fn a_whole_file_in_a_fragment_edit_can_be_corrected_without_losing_work() {
-    let before = "def add(a, b):\n    return a - b\n";
+fn a_whole_file_in_a_fragment_edit_changes_the_fragment_alone() {
+    let before = "def add(a, b):\n    return a - b\n\n\nprint(add(1, 2))\n";
     let after = before.replace("a - b", "a + b");
-    for mode in ["ask", "yolo"] {
+    // The model's calls lose the last line break.
+    for content in [after.as_str(), after.trim_end()] {
+        for mode in ["ask", "yolo"] {
+            let f = Fixture::new();
+            let path = f.root.join("code");
+            fs::write(&path, before).unwrap();
+            let mut local = f.local(mode, false);
+            call(&mut local, "read_file", json!({"path":"code"}));
+            let args = json!({"path":"code","mode":"edit","find":"return a - b","content":content});
+            let result = approved(&mut local, "write_file", args);
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        }
+    }
+}
+
+/// More than the passage changed, so the text around it is not the same any more.
+#[test]
+fn a_whole_new_file_with_a_passage_to_find_is_never_put_into_the_old_one() {
+    let before = "import io\nimport tides\n\n\ndef test_list():\n    assert tides.list() == 2\n\n\n\
+                  def test_next():\n    assert tides.next() == 1\n\n\nprint(\"ready\")\n";
+    let edit = |content: &str| {
         let f = Fixture::new();
         let path = f.root.join("code");
         fs::write(&path, before).unwrap();
-        let mut local = f.local(mode, false);
-        call(&mut local, "read_file", json!({"path":"code"}));
-        let mut args = json!({"path":"code","mode":"edit","find":"return a - b","content":after});
-        let bad = approved(&mut local, "write_file", args.clone());
-        assert_eq!(bad["started"], false);
-        assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        args["content"] = json!("return a + b");
-        let result = approved(&mut local, "write_file", args);
+        let mut l = f.local("yolo", false);
+        let args = json!({"path":"code","mode":"edit","find":"def test_next():","content":content});
+        let result = call(&mut l, "write_file", args);
+        (result, fs::read_to_string(&path).unwrap())
+    };
+    // Nothing of the old file is missing, so this is the new one.
+    let after = before
+        .replace("import tides", "import json\nimport tides")
+        .replace(
+            "def test_next():",
+            "def test_json():\n    assert json.loads(\"2\") == 2\n\n\ndef test_next():",
+        );
+    let (result, now) = edit(after.trim_end());
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(now, after);
+    // Here a part was left out. Whether it should go is not known.
+    let short = after.replace("    assert tides.list() == 2\n", "    ...\n");
+    let (result, now) = edit(&short);
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(result["text"].as_str().unwrap().contains("mode=write"));
+    assert_eq!(now, before);
+    // A passage that shares lines with the rest is one.
+    let piece = "def test_json():\n    assert tides.next() == 1\n\n\ndef test_next():";
+    let (result, now) = edit(piece);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(now, before.replace("def test_next():", piece));
+}
+
+/// Meant as an addition, such an edit takes a line of the user's away.
+#[test]
+fn an_edit_that_keeps_nothing_of_a_line_says_so() {
+    let list = "# Changes\n\n- The index is sorted.\n- Lamps can be dimmed.\n";
+    let line = "- The index is sorted.";
+    let told = |find: &str, content: &str| {
+        let f = Fixture::new();
+        fs::write(f.root.join("list"), list).unwrap();
+        let mut l = f.local("yolo", false);
+        let args = json!({"path":"list","mode":"edit","find":find,"content":content});
+        let result = call(&mut l, "write_file", args);
         assert_eq!(result["ok"], true, "{result}");
-        assert_eq!(fs::read_to_string(&path).unwrap(), after);
-    }
+        let text = result["model_text"].as_str().unwrap();
+        text.contains("Nothing of the text in find is left")
+    };
+    assert!(told(line, "- A spelling mistake was mended."));
+    assert!(told(
+        &format!("{line}\n"),
+        "- A spelling mistake was mended.\n"
+    ));
+    // It stays, was put in other words, or is to go. Or a part of a line was meant.
+    assert!(!told(
+        line,
+        &format!("{line}\n- A spelling mistake was mended.")
+    ));
+    assert!(!told(line, "- The index of names is sorted."));
+    assert!(!told(line, ""));
+    assert!(!told("dimmed", "switched"));
 }
 
 #[cfg(unix)]
@@ -1920,37 +1986,35 @@ fn a_concurrent_edit_during_the_last_model_reply_expires_verification() {
 }
 
 #[test]
-fn an_edit_of_the_first_line_cannot_repeat_the_rest_of_the_file() {
+fn an_edit_of_the_first_line_never_repeats_the_rest_of_the_file() {
     let f = Fixture::new();
     let path = f.root.join("code");
-    fs::write(&path, "enabled = False\nkeep = True\n").unwrap();
     let mut local = f.local("auto_edit", false);
-    call(&mut local, "read_file", json!({"path":"code"}));
-    let mut args = json!({"path":"code","mode":"edit","find":"enabled = False","content":"enabled = True\nkeep = True\n"});
-    assert_eq!(
-        call(&mut local, "write_file", args.clone())["started"],
-        false
-    );
-    args["content"] = json!("enabled = True");
-    assert_eq!(call(&mut local, "write_file", args)["ok"], true);
-    assert_eq!(
-        fs::read_to_string(path).unwrap(),
-        "enabled = True\nkeep = True\n"
-    );
+    for content in ["enabled = True\nkeep = True\n", "enabled = True"] {
+        fs::write(&path, "enabled = False\nkeep = True\n").unwrap();
+        local.begin_turn();
+        call(&mut local, "read_file", json!({"path":"code"}));
+        let args = json!({"path":"code","mode":"edit","find":"enabled = False","content":content});
+        assert_eq!(call(&mut local, "write_file", args)["ok"], true);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "enabled = True\nkeep = True\n"
+        );
+    }
 }
 
 #[test]
-fn an_edit_cannot_repeat_the_adjacent_line_without_a_final_newline() {
+fn an_edit_never_repeats_the_adjacent_line_without_a_final_newline() {
     for (before, find) in [("old\nkeep", "old\n"), ("keep\nold", "\nold")] {
         let f = Fixture::new();
         let path = f.root.join("code");
         fs::write(&path, before).unwrap();
         let mut local = f.local("auto_edit", false);
         call(&mut local, "read_file", json!({"path":"code"}));
-        let args =
-            json!({"path":"code","mode":"edit","find":find,"content":before.replace("old","new")});
-        assert_eq!(call(&mut local, "write_file", args)["started"], false);
-        assert_eq!(fs::read_to_string(path).unwrap(), before);
+        let after = before.replace("old", "new");
+        let args = json!({"path":"code","mode":"edit","find":find,"content":after});
+        assert_eq!(call(&mut local, "write_file", args)["ok"], true);
+        assert_eq!(fs::read_to_string(path).unwrap(), after);
     }
 }
 
@@ -1964,8 +2028,9 @@ fn a_full_file_without_the_final_newline_is_not_a_fragment() {
     call(&mut local, "read_file", json!({"path":"code"}));
     let args = json!({"path":"code","mode":"edit","find":"old();",
         "content":"fn sample() {\n    new();\n}"});
-    assert_eq!(call(&mut local, "write_file", args)["started"], false);
-    assert_eq!(fs::read_to_string(path).unwrap(), before);
+    assert_eq!(call(&mut local, "write_file", args)["ok"], true);
+    let after = "fn sample() {\n    new();\n}\n";
+    assert_eq!(fs::read_to_string(path).unwrap(), after);
 }
 
 #[test]

@@ -1730,7 +1730,7 @@ def test_web_preview_checks_do_not_require_permission_to_read_skills(
         ("keep\nold", "\nold", "\nnew"),
     ],
 )
-def test_web_rejects_an_entire_file_as_a_fragment_then_accepts_a_narrow_fix(
+def test_web_never_puts_an_entire_file_into_the_passage_it_was_sent_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str, find: str, replacement: str
 ) -> None:
     root = tmp_path / "project"
@@ -1745,16 +1745,11 @@ def test_web_rejects_an_entire_file_as_a_fragment_then_accepts_a_narrow_fix(
         "find": find,
         "content": after.rstrip() if before.startswith("fn ") else after,
     }
-    model = _model(
-        calls,
-        ("read_file", {"path": "code"}),
-        ("write_file", args),
-        ("write_file", {**args, "content": replacement}),
-    )
+    model = _model(calls, ("read_file", {"path": "code"}), ("write_file", args))
     reply = answer(model, [], "Fix the addition in code.", lambda _: None)
     assert "file change was refused" not in reply
     assert target.read_text(encoding="utf-8") == after
-    assert "only the replacement" in calls[2]["messages"][-1]["content"]
+    assert calls[2]["messages"][-1]["content"].startswith("Wrote")
 
 
 def test_web_correction_does_not_hide_another_unresolved_write(

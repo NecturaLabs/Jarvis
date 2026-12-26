@@ -381,7 +381,8 @@
     "word": "Word text parts. Checked stored matches."
   },
   "edit": {
-    "repeats_file": "Content repeats the surrounding file. Send only the replacement for find."
+    "repeats_file": "Not written. Content repeats most of the file. Send only the passage as it should become, or the whole new file with mode=write and no find.",
+    "nothing_kept": "Nothing of the text in find is left in the file. If it was to stay, put it back."
   },
   "private_file": {
     "link": "{path} must not be a symbolic link",
