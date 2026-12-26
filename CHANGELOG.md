@@ -27,7 +27,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web reads the guides of the terminal client: starting a project, tests, databases, games, linting, documentation
   and repairs come to those about design and security. A project's own `.jarvis/AGENTS.md` comes with the first of
   its files that a request reads or writes, as notes and not as your words
-  ([ADR 0094](docs/adr/0094-one-set-of-tools-names-and-guides.md)).
+  ([ADR 0094](docs/adr/0094-one-set-of-tools-names-and-guides.md)). What you want to keep, send or show to others becomes a
+  report again, and Jarvis knows better which tools find pictures, manage your sites and save artifacts.
 - Jarvis Web judges what a request writes and runs in a workspace, and ends one that builds malicious software. The work goes on
   meanwhile, and it never looks at the owner's. `jarvisctl webchat filter malware off` switches it off
   ([ADR 0095](docs/adr/0095-a-look-at-what-a-workspace-builds.md)).

@@ -244,7 +244,7 @@ pub fn schemas(
     let preview =
         access && !matches!(mode, "plan" | "read_only") && !settings.denies("preview_open");
     let mut active = Vec::new();
-    let mut groups = Vec::new();
+    let mut groups: Vec<(&str, bool, Vec<&str>)> = Vec::new();
     let mut deferred = Vec::new();
     for tool in given.all() {
         let name = tool["schema"]["function"]["name"].as_str().unwrap();
@@ -312,9 +312,12 @@ pub fn schemas(
             }
             active.push(schema);
         } else if loads {
-            if !groups.contains(&group) {
-                groups.push(group);
-            }
+            let at = groups.iter().position(|(known, ..)| *known == group);
+            let at = at.unwrap_or_else(|| {
+                groups.push((group, own, Vec::new()));
+                groups.len() - 1
+            });
+            groups[at].2.push(name);
             if loaded.iter().any(|s| s == group) {
                 deferred.push(tool["schema"].clone());
             }
@@ -323,23 +326,40 @@ pub fn schemas(
     if !groups.is_empty() {
         let mut loader = lookup("use_tools").unwrap()["schema"].clone();
         let section = &mut loader["function"]["parameters"]["properties"]["groups"];
-        section["items"]["enum"] = json!(groups);
+        let names: Vec<&str> = groups.iter().map(|(group, ..)| *group).collect();
+        section["items"]["enum"] = json!(names);
         section["maxItems"] = json!(groups.len());
         let mut description = String::from("Load optional tools before calling them.");
-        for group in groups {
+        for (group, own, tools) in groups {
             let purpose = match group {
-                "preview" => "Test a local page in an isolated browser",
+                "preview" if own => "Test a local page in an isolated browser",
+                "preview" => {
+                    "Look at a page or file of the workspace in an isolated browser, and try it"
+                }
                 "music" => "Control Spotify",
                 "workspace" => {
                     "Work with remote files, or copy files there and back, only on request, not local project files"
                 }
-                "artifacts" => "Manage remote documents",
+                "artifacts" if own => "Manage remote documents",
+                "artifacts" => {
+                    "Save a report, plan, notes or code for the user to keep, open or share, and list, change or delete what is saved"
+                }
                 "documents" => "Make, edit and redact Word, Excel and PDF files",
-                "pictures" => "Find and show pictures, look at them, watch a video",
-                "sites" => "Publish and manage the user's sites on Jarvis Web",
+                "pictures" => {
+                    "Find pictures and show them in the chat, which a web search cannot, look at them, watch a video"
+                }
+                "sites" if own => "Publish and manage the user's sites on Jarvis Web",
+                "sites" => {
+                    "The user's own pages and apps online: which there are, publish or update one, open it to everyone, take it offline"
+                }
                 _ => "Load this group’s tools",
             };
-            description.push_str(&format!(" {group}: {purpose}."));
+            description.push_str(&format!(" {group}: {purpose}"));
+            // The rules of the other side name tools that are offered only once their group is loaded.
+            if !own {
+                description.push_str(&format!(" ({})", tools.join(", ")));
+            }
+            description.push('.');
         }
         loader["function"]["description"] = json!(description);
         active.push(loader);
@@ -395,5 +415,30 @@ mod tests {
         let mut denied = Settings::default();
         denied.denied.insert("disk_health".into());
         assert!(modes.iter().all(|mode| !offers(mode, true, &denied)));
+    }
+    #[test]
+    fn a_group_of_the_other_side_names_its_tools() {
+        let told = |given: &Given| {
+            let (settings, abilities) = (Settings::default(), Abilities::default());
+            let all = schemas(given, &settings, "yolo", true, &abilities, &|_| true, &[]);
+            let mut all = all.into_iter().map(|tool| tool["function"].clone());
+            let loader = all.find(|tool| tool["name"] == "use_tools").unwrap();
+            loader["description"].as_str().unwrap().to_owned()
+        };
+        let find = json!({"schema": {"type": "function", "function": {"name": "find_picture",
+            "description": "Find one.", "parameters": {"type": "object", "properties": {}}}},
+            "group": "pictures", "effect": false});
+        let find = serde_json::from_value(find).unwrap();
+        let given = Given::new(vec![("find_picture".into(), find)]).unwrap();
+        let (own, theirs) = (told(&Given::default()), told(&given));
+        assert!(
+            theirs.contains(" pictures: ") && theirs.contains(" (find_picture)."),
+            "{theirs}"
+        );
+        assert!(!own.contains(" pictures: "), "{own}");
+        assert!(
+            own.contains(" artifacts: Manage remote documents."),
+            "{own}"
+        );
     }
 }

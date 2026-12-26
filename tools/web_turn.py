@@ -376,6 +376,8 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
     The turn asks a `StrataModel` at its server, and any other model by its `chat`. `through` is
     called with each question, and `chat` answers in the model's place (`turn_line.Relay`).
 
+    Without `limits` it has those that the server gives a request with the same settings.
+
     `shut` are tools nobody is offered. `kept` is a state folder of Jarvis's, with its memory and
     its notes: the profile starts with a copy, and what the request changed is copied back.
     `stands` answers for the tools beside the engine, or returns None for one that is to run. The
@@ -397,7 +399,7 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
         before = {path.relative_to(state) for path in state.rglob("*") if path.is_file()}
     python = Sandbox(
         cast("Workspaces", _Workspace(root)),
-        limits=limits or Limits({}, {}),
+        limits=limits or Limits.from_config(config.load()),
         agent_browser=browser,
         search_url=search_url,
     )

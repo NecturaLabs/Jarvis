@@ -70,7 +70,7 @@ def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
         answer(model, [], "Plan a trip.", effort=effort)
     asked = [payload["reasoning_effort"] for payload in payloads]
     assert asked == ["high", "high", "low", "none"]
-    assert payloads[0]["reasoning_budget_tokens"] == 4096
+    assert payloads[0]["reasoning_budget_tokens"] == 8192  # what the server gives it
 
 
 class _SteeredSandbox:

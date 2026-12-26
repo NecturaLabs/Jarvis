@@ -2,7 +2,7 @@
   "summary": "Saved documents sorted under artifacts/ in the workspace: create, update, list and delete reports, plans, notes and reusable code. Also web pages and apps to host.",
   "operations": {
     "artifact_create": {
-      "description": "Save a new artifact: a report or plan, whose page Jarvis designs from your sections, or Markdown notes or code in content. Findings or a comparison to keep or pass on is a report. Any other page is a Site (site_manage).",
+      "description": "Save a new artifact: a report or plan, whose page Jarvis designs from your sections, or Markdown notes or code in content. Findings or a comparison to keep or pass on is a report. Any other page is a Site (site_change).",
       "offered": {"channel": "chat", "when": ["workspace"]},
       "parameters": {
         "type": "object",

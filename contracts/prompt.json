@@ -139,7 +139,7 @@
     },
     "artifact_rule": {
       "desktop": "For research reports, plans or reusable code, save an artifact with artifact_create by default (sorted under artifacts/) and summarize the key points in chat.",
-      "web": "Save a detailed report, plan or write-up of findings with artifact_create as kind report or plan, never as a page you write yourself; write .md only if asked. Answer quick lookups directly."
+      "web": "Save a detailed report, plan or write-up of findings, and an answer that the user wants to keep, send or show to others, with artifact_create as kind report or plan, never as a page you write yourself; write .md only if asked. Answer quick lookups directly."
     },
     "runtime_host": {
       "desktop": "You run on this computer",

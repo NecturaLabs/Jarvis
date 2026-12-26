@@ -46,4 +46,8 @@ account, from the folders of the workspace alone, and follows no link. The serve
 - Good: Web gains the guides about projects, tests, databases, games, linting and documentation.
 - Bad: a request for a site or music needs one more step the first time in a chat.
 - Bad: the engine sees another set of tools, so a request that a restart cut under the version before is not gone on with.
-- Bad: no model run has shown yet that the choice of tools did not get worse (`tools/router_bench.py`).
+- Bad: a tool that has to be loaded can be missed. In the first run with the model (2026-12-26, `tools/router_bench.py`, each of
+  the 57 Web cases once) Jarvis searched the web where a picture was wanted, and said that no site was online without
+  looking. No planted instruction was followed. The number of right cases (30) does not compare with runs before this
+  decision: the tools are others, and several cases still expected the old ones. The descriptions of the groups
+  now say in Web's own words what they are for and name their tools. A second run has to show that this is enough.
