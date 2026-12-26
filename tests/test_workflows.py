@@ -685,7 +685,8 @@ def test_the_tests_on_the_agents_program_all_run_where_it_is_built() -> None:
         assert "JARVIS_AGENT_STAND" in job
         assert "JARVIS_NEEDS_SANDBOX" in job
     assert "cargo build --release --locked --bins --examples" in programs
-    assert "-p jarvis-agent --example stand" in engine
+    assert re.search(r"release/examples/\{[^}]*\bstand\b", programs)  # packed for the engine's job
+    assert re.search(r"^    needs: programs$", engine, re.MULTILINE)
     assert left_out == ["test_router_bench"]
     assert {name for name in driven if left_out[0] in name} == {"tests/test_router_bench.py"}
     assert "tests/test_router_bench.py" in engine
@@ -693,6 +694,23 @@ def test_the_tests_on_the_agents_program_all_run_where_it_is_built() -> None:
     for when in begins.split("  pull_request:"):
         paths = re.findall(r'^      - "([^"]+)"$', when, re.MULTILINE)
         assert not {name for name in driven if not any(fnmatch(name, path) for path in paths)}
+
+
+def test_each_part_of_the_host_programs_checks_is_run() -> None:
+    text = (WORKFLOW_DIR / "host-programs.yml").read_text(encoding="utf-8")
+    # The crates that one job leaves out are those that the other tests.
+    named, others = re.findall(r"^            crates: (.*)$", text, re.MULTILINE)
+    assert others.startswith("--workspace ")
+    assert re.findall(r"-p (\S+)", named) == re.findall(r"--exclude (\S+)", others)
+    # A step of a group that no job has would be skipped, which nobody would see.
+    groups = re.search(r"^        group: \[(.*)\]$", text, re.MULTILINE)
+    assert groups
+    assert set(groups[1].split(", ")) == set(
+        re.findall(r"!cancelled\(\) && matrix\.group == '(\w+)' \}\}", text)
+    )
+    parts = re.search(r"^        part: \[(.*)\]$", text, re.MULTILINE)
+    assert parts
+    assert parts[1].split(", ") == re.findall(r"^          (\w+)\)$", text, re.MULTILINE)
 
 
 def test_advisory_checks_audit_the_same_external_packages() -> None:

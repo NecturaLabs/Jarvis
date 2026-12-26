@@ -416,14 +416,127 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/') }}
 
 jobs:
-  linux:
-    name: x86_64-unknown-linux-gnu
+  # The jobs run side by side. What the suites below start is built once, in `programs`.
+  lint:
+    name: Lint the programs
     # The push has tested a branch of this repository already; a pull request from a fork has no such run.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 75
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Format and lint
+        working-directory: host-rs
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+          rustup override set 1.100.1
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+  crates:
+    name: Rust tests, ${{ matrix.part }}
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: agent and web
+            crates: -p jarvis-agent -p jarvis-web
+          - part: the others # a new crate is among these
+            crates: --workspace --exclude jarvis-agent --exclude jarvis-web
+    env:
+      PIPEWIRE_REMOTE: /nonexistent
+      PULSE_SERVER: unix:/nonexistent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the crates
+        working-directory: host-rs
+        env:
+          CRATES: ${{ matrix.crates }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+          # Commands are offered only where their sandbox is.
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # A sandbox shows the libraries that every program in here needs. GitHub has a dozen SDKs in it,
+          # and asking the loader about each file of them took one test six minutes.
+          sudo mv /usr/share/dotnet /usr/share/dotnet-of-the-runner
+          read -ra crates <<<"$CRATES"
+          JARVIS_NEEDS_SANDBOX=1 cargo test --locked "${crates[@]}" # a test that finds no namespaces fails
+
+  programs:
+    name: Build the programs
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the programs, and those the tests start
+        working-directory: host-rs
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup override set 1.100.1
+          cargo build --release --locked --bins --examples
+          mkdir dist
+          cp target/release/jarvis-{ctl,engine,tools,web} dist/
+          (cd dist && sha256sum jarvis* | tee sha256.txt)
+          dist/jarvis-engine --version
+          # An archive keeps the right to run them, which an artifact alone loses.
+          tar -C .. --zstd -cf "$RUNNER_TEMP/programs.tar.zst" host-rs/dist \
+            host-rs/target/release/jarvis-{ctl,engine,tools,web} \
+            host-rs/target/release/examples/{apart,hello,plugins,relayed,served,stand,turn,written}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: programs-for-the-tests
+          path: ${{ runner.temp }}/programs.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: host-x86_64-unknown-linux-gnu
+          path: host-rs/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  suites:
+    name: Python tests, ${{ matrix.group }}
+    needs: programs
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # as with the steps below, what is wrong elsewhere is told in the same run
+      matrix:
+        group: [server, jarvisctl, agent, web, computer, records]
     env:
       UV_PYTHON_PREFERENCE: managed
       PIPEWIRE_REMOTE: /nonexistent
@@ -433,32 +546,28 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check, test and build the programs
-        working-directory: host-rs
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
-          rustup override set 1.100.1
-          cargo fmt --all --check
-          cargo clippy --locked --all-targets -- -D warnings
-          # Commands are offered only where their sandbox is.
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          JARVIS_NEEDS_SANDBOX=1 cargo test --locked # a test that finds no namespaces fails
-          cargo build --release --locked --bins --examples
-          mkdir dist
-          cp target/release/jarvis-{ctl,engine,tools,web} dist/
-          (cd dist && sha256sum jarvis* | tee sha256.txt)
-          dist/jarvis-engine --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs-for-the-tests
+          path: ${{ runner.temp }}/programs
 
-      - name: Install uv and Python
-        id: python
+      - name: Install uv, Python and the sandbox
         run: |
           set -euo pipefail
+          tar -xf "$RUNNER_TEMP/programs/programs.tar.zst"
           . tools/ci-tool-install.sh
           ci_install_python
+          "$RUNNER_TEMP/ci-tools/bin/uv" sync --locked
+          # The pages of look-ups are read in a sandbox (ADR 0087).
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Where Omarchy has the certificate authorities, without which the server does not start.
+          sudo ln -sfn certs/ca-certificates.crt /etc/ssl/cert.pem
+          # As in the Rust tests: a sandbox shows what every program in here needs.
+          sudo mv /usr/share/dotnet /usr/share/dotnet-of-the-runner
 
       - name: The web server's tests
+        if: ${{ !cancelled() && matrix.group == 'server' }}
         env:
           JARVIS_APART_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/apart
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
@@ -468,19 +577,14 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          # The pages of look-ups are read in a sandbox (ADR 0087).
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          uv sync --locked
-          # Where Omarchy has the certificate authorities, without which the server does not start.
-          sudo ln -sfn certs/ca-certificates.crt /etc/ssl/cert.pem
           # Those that need the engine's sandbox run in the job below.
           mapfile -t served < <(grep -lE '^from (front_|speech_sides)' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front_turn|steering|serve)\.py')
           printf '%s\n' "${served[@]}"
-          uv run --no-sync pytest -q -m "not local" "${served[@]}"
+          uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 "${served[@]}"
 
       - name: How the web server starts
+        if: ${{ !cancelled() && matrix.group == 'server' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
@@ -489,8 +593,7 @@ jobs:
         run: uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's tests, with the program at work
-        # Also when the web server's tests failed: what is wrong here is told in the same run.
-        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.group == 'jarvisctl' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
@@ -501,11 +604,10 @@ jobs:
           JARVIS_NEEDS_SANDBOX: "1" # the sign-in at Spotify has a network of its own there
         run: |
           set -euo pipefail
-          command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          uv run --no-sync pytest -q tests/test_ctl_*.py tests/test_voice_agent.py
+          uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_ctl_*.py tests/test_voice_agent.py
 
       - name: The plugins' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_PLUGINS_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/plugins
@@ -515,11 +617,13 @@ jobs:
           uv run --no-sync pytest -q -m "not local" tests/test_plugins.py tests/test_pluginsync_git.py
 
       - name: The artifact tools' tests
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
 
       - name: The web tools' tests, with the program at the network
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -534,6 +638,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_web_answers_program.py
 
       - name: Spotify's tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -544,6 +649,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_spotify_program.py
 
       - name: The video tools' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -553,6 +659,7 @@ jobs:
             tests/test_media_download.py tests/test_media_watch.py tests/test_webchat_videos.py
 
       - name: The file tools' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/target/release/jarvis-tools
@@ -564,14 +671,16 @@ jobs:
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
 
       - name: The reminders' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -m "not local" tests/test_schedule*.py tests/test_voice.py
+          uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_schedule*.py tests/test_voice.py
 
       - name: The shell commands' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -580,6 +689,7 @@ jobs:
           uv run --no-sync pytest -q -m "not local" tests/test_pc_shell.py tests/test_pc_coding_shell.py
 
       - name: The desktop tools' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -589,6 +699,7 @@ jobs:
             tests/test_pc_screenshot.py tests/test_pc_apps.py
 
       - name: The process tools' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -599,6 +710,7 @@ jobs:
             tests/test_rustprocesses.py tests/test_rustwatch.py
 
       - name: The document tools' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -608,6 +720,7 @@ jobs:
             tests/test_document_cases.py
 
       - name: The tests of the agent, on the Rust agent of the voice
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_AGENT_STAND: ${{ github.workspace }}/host-rs/target/release/examples/stand
           JARVIS_NEEDS_SANDBOX: "1" # without the agent's program they fail instead of being skipped
@@ -620,6 +733,7 @@ jobs:
           uv run --no-sync python tools/run_tests.py --workers 4 "${driven[@]}"
 
       - name: The guides' tests, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -630,6 +744,7 @@ jobs:
             tests/test_app.py tests/test_router.py tests/test_router_bench.py tests/test_prompt_size.py
 
       - name: The switches of mode and profile, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_SERVED_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/served
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -642,6 +757,7 @@ jobs:
             tests/test_remote.py
 
       - name: What Jarvis says of itself, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -651,6 +767,7 @@ jobs:
             tests/test_remote_hardening.py tests/test_app.py
 
       - name: Long-term memory, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -664,6 +781,7 @@ jobs:
             tests/test_agent_recall.py tests/test_sandbox_transcripts.py tests/test_cold_sessions.py
 
       - name: The notes, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -674,6 +792,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_notes_program.py
 
       - name: The style and the user's details, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -684,6 +803,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_persona_program.py
 
       - name: The search of earlier sessions, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -695,6 +815,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_session_search_program.py
 
       - name: The calculator, with the program at work
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -703,21 +824,55 @@ jobs:
           uv run --no-sync pytest -q tests/test_rustcalc.py
 
       - name: The log files of both languages, written at once and compared
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_LOG_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/written
         run: uv run --no-sync pytest -q tests/test_log_program.py
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+  # A PC without a build of its own compiles the programs, and some of the crates bring C.
+  arch:
+    name: Build the programs on Arch
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36 # base-devel
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGES: https://archive.archlinux.org/repos/2026/12/21 # the packages of that day, signed
+    steps:
+      - name: Install the tools
+        run: |
+          set -euo pipefail
+          echo "Server = $PACKAGES/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
+          # The archive is slow at times. What came before stays, so each try goes on from there.
+          for try in 1 2 3 4 5; do
+            pacman -Syyuu --noconfirm --needed --disable-download-timeout git rustup && break
+            [ "$try" -lt 5 ] && sleep 15
+          done
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: host-x86_64-unknown-linux-gnu
-          path: host-rs/dist/
-          if-no-files-found: error
-          retention-days: 7
+          persist-credentials: false
+
+      - name: Build the programs
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bins --manifest-path host-rs/Cargo.toml
+          host-rs/target/release/jarvis-engine --version
 
   # In Arch, the system Jarvis runs on: the engine's sandboxes show a command that system's own folders.
   engine:
-    name: Engine in its sandboxes
+    name: Engine in its sandboxes, ${{ matrix.part }}
+    needs: programs
     # The push has tested a branch of this repository already; a pull request from a fork has no such run.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
@@ -726,7 +881,11 @@ jobs:
       options: --privileged # sandboxes inside the container
     permissions:
       contents: read
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [process, requests, turns, coding, server]
     defaults:
       run:
         shell: bash
@@ -753,11 +912,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs-for-the-tests
+          path: programs
+
+      # The programs are built on Ubuntu, as those that an update brings are (publish-host-programs.yml).
       - name: Test the engine, and requests on it
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
+          tar -xf programs/programs.tar.zst
           chown -R me: .
-          runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
+          runuser -u me -- env HOME=/home/me PART="$PART" bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
           export JARVIS_AGENT_STAND=$PWD/host-rs/target/release/examples/stand
           export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
@@ -765,32 +933,36 @@ jobs:
           export JARVIS_WEB_PROGRAM=$PWD/host-rs/target/release/jarvis-web
           export JARVIS_TOOLS_PROGRAM=$PWD/host-rs/target/release/jarvis-tools
           export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
-          rustup toolchain install 1.100.1 --profile minimal --component clippy
-          rustup override set 1.100.1
-          cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
-          cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-tools --example relayed
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-agent --example stand
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bins --examples
+          test -x "$JARVIS_AGENT_STAND"
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
-          coding=$!
-          {
-            uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
+          case $PART in
+          process)
+            rustup toolchain install 1.100.1 --profile minimal --component clippy
+            rustup override set 1.100.1
+            cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
+            cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
+            uv run --no-sync pytest -q tests/test_reader.py tests/test_reader_questions.py
+            PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
+              tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
+            ;;
+          requests)
+            uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_webchat_engine.py \
+              tests/test_webchat_both.py tests/test_webchat_turn_program.py tests/test_web_turn.py
+            ;;
+          turns)
+            uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 \
+              tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
               tests/test_webchat_turn_download.py tests/test_webchat_front_turn.py \
               tests/test_webchat_engine_server.py
-          } >turns.txt 2>&1 &
-          turns=$!
-          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py \
-            tests/test_webchat_turn_program.py tests/test_web_turn.py \
-            tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
-            tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py \
-            tests/test_webchat_sandbox.py
-          uv run --no-sync pytest -q tests/test_reader.py tests/test_reader_questions.py
-          PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
-            tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
-          wait "$coding" || { cat coding.txt; exit 1; }
-          wait "$turns" || { cat turns.txt; exit 1; }
-          tail -qn 1 coding.txt turns.txt
+            ;;
+          coding)
+            uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_webchat_auto_coding.py
+            ;;
+          server)
+            uv run --no-sync pytest -q --durations=5 tests/test_webchat.py tests/test_webchat_steering.py \
+              tests/test_webchat_turn_memory.py tests/test_log_words.py tests/test_prompt_size.py \
+              tests/test_guide_eval.py tests/test_router_bench.py tests/test_webchat_sandbox.py
+            ;;
+          *) exit 2 ;;
+          esac
           EOF
