@@ -24,14 +24,17 @@ limits of memory and processors, with the same folders shut and through the same
 account. Option 2 needs a second way to limit, count and stop a command. Option 3 does not give what was asked for.
 
 - `engine/rooms.rs` holds the engine of each chat with commands. The next request of the chat takes it over, unless a file
-  was shut since: then the commands end and the chat is told.
+  or a name was shut since: then the commands end and the chat is told.
 - A command may go on for 4 hours, or 1 hour for a tester, in at most 3 chats of an account at a time.
 - What a command has to tell becomes an entry of the chat's queue. It stands behind what the user sent, and a message of
   the user takes it along. The turn it begins counts for the account's usage and waits in line like any other, with the
-  rules of whoever asked last. No words in it are the user's: it is told as data of the shell.
+  rules of whoever asked last. No words in it are the user's: it is told as data of the shell, to the engine, to the tools and to
+  every check of what the user asked for. What the turn may do follows from the last request that the user sent, unless
+  they stopped it since.
 - After 20 such turns in a row the queue is held until the user sends something.
-- Deleting the chat, revoking the account, maintenance and a restart end the commands. A file in the profile's folder names what
-  runs, so that after a restart the page and the next request say what was cut.
+- Deleting the chat, revoking the account, a restart and, for a tester, maintenance end the commands. Signing out ends only the
+  reply. A file in the profile's folder names what runs and holds the news that wait, so that after a restart the page and
+  the next request say what was cut and what ended.
 - While no request runs, a command reaches only the hosts that were already allowed when it did. A host that was not judged by then is refused.
 
 ## Consequences

@@ -14,7 +14,8 @@ const LARGEST: usize = 48 * 1024 * 1024;
 const DEEPEST: usize = 12;
 /// As many as one server takes, before a restart and after it.
 const MOST_STEERS: usize = 2 * LIMITS.at("run").at("steers").whole();
-const LONGEST_STEER: usize = LIMITS.at("message").at("characters").whole();
+/// With the lines for its files.
+const LONGEST_STEER: usize = LIMITS.at("run").at("words").whole();
 
 /// Whether this is one of the request that this server kept, and whole. What else it lacks is read as
 /// nothing, as an older one has less. The engine checks its own part again.

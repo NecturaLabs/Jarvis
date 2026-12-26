@@ -43,8 +43,8 @@ use super::{
 const SAID: Json = TEXTS.at("command");
 const SHUT: &str = SAID.at("shut").words();
 const ONLY_OUTSIDE: &str = SAID.at("only_outside").words();
-/// Commands run one after another; a few more may still be ending.
-const OPEN_AT_ONCE: usize = 4;
+/// All that may run beside the chat, one that it waits for, and a few that may still be ending.
+const OPEN_AT_ONCE: usize = jarvis_local::MOST_TASKS + 4;
 const SEND: Duration = Duration::from_secs(10);
 /// Of one command, both ways.
 const MOST_BYTES: i64 = 1024 * 1024 * 1024;

@@ -116,7 +116,7 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
 }
 
 #[tokio::test]
-async fn an_accounts_page_and_computers_walk_one_folder_at_a_time() {
+async fn an_accounts_pages_walk_one_folder_at_a_time_and_its_computers_none() {
     let folder =
         std::env::temp_dir().join(format!("jarvis-web-{}", crate::store::token().unwrap()));
     std::fs::create_dir(&folder).unwrap();
@@ -128,15 +128,16 @@ async fn an_accounts_page_and_computers_walk_one_folder_at_a_time() {
         all_of_it(&api, page, "one"),
         all_of_it(&api, computer, "one")
     );
-    let busy = Some(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(both, (busy, busy));
-    assert_eq!(all_of_it(&api, computer, "another").await, None);
+    // Nobody looks into a folder for programs, so no computer gets one.
+    let refused = Some(StatusCode::BAD_REQUEST);
+    assert_eq!(both, (Some(StatusCode::TOO_MANY_REQUESTS), refused));
+    assert_eq!(all_of_it(&api, page, "another").await, None);
     drop(walking);
     let both = tokio::join!(
         all_of_it(&api, page, "one"),
         all_of_it(&api, computer, "one")
     );
-    assert_eq!(both, (None, None));
+    assert_eq!(both, (None, refused));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

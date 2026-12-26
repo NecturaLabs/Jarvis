@@ -1865,6 +1865,50 @@ fn a_defined_tool_can_only_raise_the_effort_and_only_for_the_request() {
     assert_eq!(effort(&call).0, "medium");
 }
 
+/// The news of a command begin a request with whatever the other side adds, and again after a restart.
+#[test]
+fn news_begin_a_request_whatever_stands_beside_them() {
+    let news = "Background command b1 ended with exit 3.";
+    let begins = |more: Value| {
+        let mut start = json!({"parts":[],"news":[news],
+            "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+        for (name, value) in more.as_object().unwrap() {
+            start[name] = value.clone();
+        }
+        start
+    };
+    let mut other = Other::new(false);
+    other.hello();
+    let own = json!([{"text":"The site of this chat is offline.","origin":"own"}]);
+    let mut kept = Value::Null;
+    for more in [json!({}), json!({"parts":own})] {
+        other.start("r1", "", begins(more.clone()));
+        let mut line = other.read();
+        while line["type"] != "model_call" {
+            if line["type"] == "checkpoint" {
+                other.stored(&line);
+                kept = line.clone();
+            }
+            line = other.read();
+        }
+        let messages = line["body"]["messages"].to_string();
+        assert!(messages.contains("ended with exit 3"), "{messages}");
+        assert_eq!(
+            messages.contains("site of this chat is offline"),
+            more["parts"].is_array()
+        );
+        other.says(&line, "It failed.");
+        assert_eq!(other.past_checkpoints("finish")["reply"], "It failed.");
+    }
+    if kept.is_null() {
+        return; // It keeps none before the first answer.
+    }
+    let resume = json!({"checkpoint":kept["state"]});
+    other.start("r1", "", begins(json!({"parts":own,"resume":resume})));
+    let call = other.past_checkpoints("model_call");
+    assert!(call["body"]["messages"].to_string().contains("exit 3"));
+}
+
 #[test]
 fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
     let mut other = Other::new(false);

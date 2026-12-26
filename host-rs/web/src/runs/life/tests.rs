@@ -1,5 +1,6 @@
 //! A request's life, with the test in the place of the Python server.
 
+use jarvis_engine::agent::woken;
 use jarvis_model::stand::{Does, Stand};
 use rusqlite::Connection;
 use tokio::{
@@ -1218,4 +1219,35 @@ fn a_chat_that_begins_with_a_file_has_the_name_of_it() {
     assert_eq!(first_title(&line("plan [2].pdf")), "plan [2].pdf");
     let words = format!("Compare these\n\n{}", line("a.txt"));
     assert_eq!(first_title(&words), "Compare these");
+}
+
+/// The commands beside a chat go on without the browser that asked for them, but not under maintenance.
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_outlive_a_sign_out_and_end_for_a_tester_under_maintenance() {
+    use crate::engine::rooms::{Room, Task};
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("one", "1", CHAT)).await;
+    let worker = now.work().await;
+    let key = now.life.key("one", CHAT).unwrap();
+    let (room, _orders) = Room::new();
+    let task = Task {
+        id: "b1".to_owned(),
+        command: "make".to_owned(),
+        ..Task::default()
+    };
+    now.life.engines.rooms.shows(&key, &room, vec![task]);
+    now.life.end_session("one", "browser");
+    worker.ends("stopped").await;
+    now.is_free("one").await;
+    assert_eq!(now.life.engines.rooms.of(&key).0.len(), 1);
+
+    let ears = Ears(Arc::downgrade(&now.life));
+    assert_eq!((ears.ends("one"), ears.ends("two")), (None, None));
+    std::fs::write(state.0.0.join("maintenance"), "").unwrap();
+    assert_eq!(
+        (ears.ends("one"), ears.ends("two")),
+        (None, Some(Why::Closed))
+    );
+    assert_eq!(ears.ends("nobody"), Some(Why::Revoked));
 }

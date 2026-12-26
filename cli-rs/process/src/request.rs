@@ -121,23 +121,24 @@ fn prepare(
     );
     let compact = start.compact.take();
     let alone = compact.is_some() || start.prime;
-    let nothing = start.parts.is_empty()
-        && start.pictures.is_empty()
-        && start.resume.is_none()
-        && start.ran.is_none();
+    let asks_nothing = start.pictures.is_empty() && start.ran.is_none();
+    let nothing = asks_nothing && start.parts.is_empty() && start.resume.is_none();
     ensure!(
         !alone || nothing && !(compact.is_some() && start.prime),
         "A summary or reading ahead comes with no request"
     );
     let only_heard = start.overheard();
     let news = std::mem::take(&mut start.news);
-    let is_woken = !alone && nothing && !news.is_empty();
+    // What the other side adds in its own words asks for nothing, and a restart may have cut such a turn, too.
+    let is_own = start.parts.iter().all(|part| part.origin == "own");
+    let is_woken = !alone && asks_nothing && is_own && !news.is_empty();
     let mut words = if alone {
         Default::default()
     } else if is_woken {
         Words {
             input: woken(&news.join("\n\n")),
             outside: news.clone(),
+            beside: beside(&start.parts),
             ..Words::default()
         }
     } else {
@@ -286,7 +287,7 @@ struct Words {
     beside: String,
 }
 fn words(parts: &[Part]) -> Result<Words> {
-    let (mut typed, mut own) = (vec![], vec![]);
+    let mut typed = vec![];
     let mut words = Words::default();
     let mut any = false;
     let mut join = |input: &mut String, text: &str| {
@@ -307,7 +308,6 @@ fn words(parts: &[Part]) -> Result<Words> {
             continue;
         }
         if part.origin == "own" {
-            own.push(part.text.as_str());
             continue;
         }
         ensure!(
@@ -338,8 +338,15 @@ fn words(parts: &[Part]) -> Result<Words> {
     }
     ensure!(any, "The request has no words");
     words.typed = typed.join("\n");
-    words.beside = own.join("\n\n");
+    words.beside = beside(parts);
     Ok(words)
+}
+
+/// What the other side adds in its own words.
+fn beside(parts: &[Part]) -> String {
+    let own = parts.iter().filter(|part| part.origin == "own");
+    let own: Vec<_> = own.map(|part| part.text.as_str()).collect();
+    own.join("\n\n")
 }
 
 /// Take the chat only as far as every field has the type the engine expects.

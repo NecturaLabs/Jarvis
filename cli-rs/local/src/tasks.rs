@@ -19,13 +19,16 @@ use std::{
 };
 
 /// How many commands may be sent to the background at once: more than any work needs, against a loop.
-const MOST: usize = 20;
+pub const MOST: usize = 20;
 /// How long one may run there.
 pub(crate) const LONGEST: Duration = Duration::from_secs(4 * 3600);
 /// How often one is looked at.
 const PAUSE: Duration = Duration::from_millis(100);
 /// How much of what was printed last a notice holds.
 const LAST_WORDS: usize = 2_000;
+const ALL_IS_IN: &str = "All it printed is in ";
+/// Stands where something was left out of a notice.
+const LEFT_OUT: &str = " [...] ";
 /// Lines that match a watched pattern: how often they are told, how many at once and in all.
 const TOLD_EVERY: Duration = Duration::from_secs(1);
 const TOLD_AT_ONCE: usize = 20;
@@ -47,6 +50,52 @@ pub type Guard = Arc<dyn Fn() -> bool + Send + Sync>;
 const ASKED_EVERY: Duration = Duration::from_secs(1);
 /// The folder in the scratch folder of a chat that holds what its commands print.
 pub(crate) const PRINTED: &str = "commands";
+
+/// The beginning and the end of a text, if it has more than `most` characters.
+fn ends(text: &str, most: usize) -> String {
+    let count = text.chars().count();
+    if count <= most {
+        return text.to_owned();
+    }
+    let room = most.saturating_sub(LEFT_OUT.len());
+    let start = text.chars().take(room / 2);
+    let end = text.chars().skip(count - (room - room / 2));
+    start.chain(LEFT_OUT.chars()).chain(end).collect()
+}
+
+/// A notice in at most `most` characters. How the command ended, the file with all that it printed and the last
+/// of that stay as long as there is room.
+pub fn shortened(notice: &str, most: usize) -> String {
+    if notice.chars().count() <= most {
+        return notice.to_owned();
+    }
+    let parts = notice.find(&format!("\n{ALL_IS_IN}")).and_then(|at| {
+        let (head, printed) = (&notice[..at], &notice[at + 1..]);
+        let (file, last) = printed.split_once('\n')?;
+        let room = most.checked_sub(file.chars().count() + 2)?;
+        Some((head, file, last, room))
+    });
+    let Some((head, file, last, room)) = parts else {
+        return ends(notice, most);
+    };
+    let head = ends(
+        head,
+        (room / 3).max(room.saturating_sub(last.chars().count())),
+    );
+    let room = room - head.chars().count();
+    let count = last.chars().count();
+    let last: String = if count > room {
+        let kept = room.saturating_sub(LEFT_OUT.len());
+        LEFT_OUT
+            .chars()
+            .chain(last.chars().skip(count - kept))
+            .take(room)
+            .collect()
+    } else {
+        last.to_owned()
+    };
+    format!("{head}\n{file}\n{last}")
+}
 
 /// All of a chat's background commands. A clone is the same list.
 #[derive(Clone, Default)]
@@ -428,7 +477,7 @@ impl Tasks {
                 text if text.is_empty() => "It printed nothing.".into(),
                 text => {
                     let file = moving.output.path().display();
-                    format!("All it printed is in {file}. The end of it:\n{text}")
+                    format!("{ALL_IS_IN}{file}. The end of it:\n{text}")
                 }
             }
         };
@@ -692,4 +741,30 @@ pub(crate) fn folder(scratch: Option<&Path>) -> PathBuf {
     #[cfg(unix)]
     let folder = folder.canonicalize().unwrap_or(folder);
     folder
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_notice_keeps_how_it_ended_its_file_and_its_last_words() {
+        let title = "Background command b1 ended with exit 1.";
+        let file = format!("{ALL_IS_IN}/scratch/commands/b1.txt. The end of it:");
+        let last = format!("{}\nerror: the disk is full", "x".repeat(LAST_WORDS));
+        let script = "é".repeat(20_000);
+        let notice = format!("{title}\nCommand: {script}\n{file}\n{last}");
+        for most in [4_000, 1_000, 400] {
+            let short = shortened(&notice, most);
+            assert!(short.chars().count() <= most, "{most}");
+            assert!(short.starts_with(title), "{short}");
+            assert!(short.contains(&file) && short.contains(LEFT_OUT), "{short}");
+            assert!(short.ends_with("the disk is full"), "{short}");
+        }
+        assert_eq!(shortened(title, 100), title);
+        assert!(shortened(&notice, 60).chars().count() <= 60);
+        let silent = format!("{title}\nCommand: {script}\nIt printed nothing.");
+        let short = shortened(&silent, 300);
+        assert!(short.starts_with(title) && short.ends_with("It printed nothing."));
+    }
 }

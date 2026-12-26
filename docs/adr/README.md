@@ -102,5 +102,5 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0092](0092-only-going-public-is-asked-about-on-web.md) | Ask about nothing in Jarvis Web but what others will see (amends 0067) | accepted |
 | [0093](0093-files-are-looked-at-before-they-are-kept.md) | Look at an uploaded file in a sandbox, and keep no programs | accepted |
 | [0094](0094-one-set-of-tools-names-and-guides.md) | Give Jarvis Web and the terminal client the same names, guides and core rules (amends 0024 and 0040 for Web) | accepted |
-| [0095](0095-a-look-at-what-a-workspace-builds.md) | Judge beside the work whether a Web request builds malicious software (extends 0079) | accepted, switched off until measured |
+| [0095](0095-a-look-at-what-a-workspace-builds.md) | Judge beside the work whether a Web request builds malicious software (extends 0079) | accepted |
 | [0096](0096-an-app-is-looked-at-through-its-own-socket.md) | Look at a served app through a socket of its own command | accepted |

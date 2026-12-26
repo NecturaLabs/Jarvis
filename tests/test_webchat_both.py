@@ -1234,7 +1234,7 @@ def test_work_goes_on_unless_it_was_refused_twice(web: Program, how: str) -> Non
     told = web.ask(model, "Make me a net.", owner=how == "the owner's")
     assert told.outcomes == ["done"] * 5, _results(model)
     assert (web.files() / "more.txt").is_file()
-    assert bool(model.built) == (how in {"one look", "no answer"})
+    assert bool(model.built) == (how in {"one look", "no answer", "as it ships"})
 
 
 @pytest.mark.parametrize(("says", "why"), [("refuse", WORK_SAYS), ("maybe", UNJUDGED)])

@@ -250,3 +250,19 @@ fn a_sentence_has_few_names_and_no_long_one() {
     assert_eq!(told(&"a".repeat(100)).chars().count(), LONGEST_TOLD + 1);
     assert_eq!(told("a\u{7}b\n"), "ab");
 }
+
+#[test]
+fn a_program_that_a_zip_calls_a_link_does_not_pass() {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("notes.txt", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"At noon.").unwrap();
+    let link = SimpleFileOptions::default();
+    zip.add_symlink("python", "/usr/bin/python3", link).unwrap();
+    zip.add_symlink("tool", String::from_utf8_lossy(ELF), link)
+        .unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+    let kept = keep("a.zip", &zip).unwrap();
+    assert_eq!(kept.left_out, ["tool"]);
+    assert_eq!(names_in(&kept.anew.unwrap()), ["notes.txt", "python"]);
+}

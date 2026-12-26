@@ -15,6 +15,7 @@
     "file_bytes": 67108864,
     "essential_bytes": 16777216,
     "page_bytes": 8388608,
+    "words": 13000,
     "steers": 8
   },
   "work": {

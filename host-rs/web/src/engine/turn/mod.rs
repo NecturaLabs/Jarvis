@@ -74,7 +74,7 @@ use super::{
     meter::{Clock, Meters},
     model::Client,
     network::Network,
-    rooms::{self, Order, Room, Rooms, Showing, Stays},
+    rooms::{self, Order, Room, Rooms, Showing, Stays, Taken},
     sandbox::{APPS, Cut, Prepared},
     tools::{Answers, Object, Said, Starts, Tools},
     transcript::Picture,
@@ -176,6 +176,60 @@ pub struct TurnAsked {
 }
 
 impl TurnAsked {
+    /// The last request that the user sent before this one, and all that was answered since.
+    fn went_before(&self) -> &[Exchange] {
+        let is_theirs = |exchange: &Exchange| news_of(&exchange.request).is_none();
+        let last = self.history.iter().rposition(is_theirs);
+        last.map_or(&[], |last| &self.history[last..])
+    }
+
+    /// The user's words that this request works for. A command that ends begins a turn without any: what stands
+    /// there was printed. It goes on with the last request that the user sent, unless they stopped it since.
+    fn said(&self) -> Option<&str> {
+        if news_of(&self.words).is_none() {
+            return Some(&self.words);
+        }
+        let before = self.went_before();
+        let is_stopped = before.iter().any(|exchange| exchange.is_stopped);
+        let last = before.first().filter(|_| !is_stopped)?;
+        Some(&last.request)
+    }
+
+    /// The chat before those words. A turn that a command began goes on with the exchange before it.
+    fn said_before(&self) -> Vec<Message> {
+        let went_on = if news_of(&self.words).is_some() {
+            self.went_before().len()
+        } else {
+            0
+        };
+        let before = &self.history[..self.history.len() - went_on];
+        let mut said: Vec<Message> = Vec::with_capacity(2 * before.len());
+        for exchange in before {
+            let memory = exchange.memory.as_ref();
+            let actions = memory.and_then(|memory| memory.get("actions"));
+            let mut reply = Message {
+                role: "assistant".to_owned(),
+                content: exchange.reply.clone(),
+                stopped: exchange.is_stopped,
+                acted: actions.is_some_and(did_something),
+            };
+            if news_of(&exchange.request).is_none() {
+                said.push(Message {
+                    role: "user".to_owned(),
+                    content: exchange.request.clone(),
+                    stopped: false,
+                    acted: false,
+                });
+            } else if let Some(last) = said.pop() {
+                reply.acted |= last.acted;
+            } else {
+                continue; // Nothing of the user's is left before it.
+            }
+            said.push(reply);
+        }
+        said
+    }
+
     /// The chat as the engine is given it, and how many exchanges before it a summary covers.
     fn chat(&self) -> anyhow::Result<(Object, u64)> {
         let folded = self.summary.as_ref().and_then(|it| it["folded"].as_u64());
@@ -480,7 +534,7 @@ pub async fn turn(
     let links = run.links.unwrap_or_else(|| Links::new(&asked.web_state));
     TurnEnd {
         how,
-        web_state: links.kept(&asked.words, has_reply),
+        web_state: links.kept(asked.said().unwrap_or_default(), has_reply),
         summary: run.summary,
         known: run.known,
     }
@@ -567,6 +621,12 @@ impl<'a> Run<'a> {
         kept.map(texts).unwrap_or_default()
     }
 
+    /// The user's words that say what this request may do, with those that were added.
+    fn said(&self) -> Vec<String> {
+        let own = self.asked.said().map(str::to_owned);
+        own.into_iter().chain(self.steers()).collect()
+    }
+
     /// The second at which the request began, also before a restart.
     fn began(&self) -> i64 {
         let kept = self.asked.resume.as_ref().and_then(|it| it.get("work"));
@@ -582,9 +642,7 @@ impl<'a> Run<'a> {
         answers: Asked,
     ) -> (Tools, mpsc::UnboundedReceiver<Said>) {
         let (asked, server) = (self.asked, self.server);
-        let words: Vec<_> = std::iter::once(asked.words.clone())
-            .chain(self.steers())
-            .collect();
+        let words = self.said();
         let limits = &server.limits;
         let mut setup = server.setup.clone();
         let own = json!({
@@ -615,23 +673,6 @@ impl<'a> Run<'a> {
     /// What the user's words let this request change.
     fn allowed(&self, calls: &Arc<Calls>, records: Arc<Inside>) -> Allowed {
         let asked = self.asked;
-        let history = asked.history.iter().flat_map(|exchange| {
-            let memory = exchange.memory.as_ref();
-            let actions = memory.and_then(|memory| memory.get("actions"));
-            let said = |role: &str, content: &str| Message {
-                role: role.to_owned(),
-                content: content.to_owned(),
-                stopped: false,
-                acted: false,
-            };
-            let reply = Message {
-                stopped: exchange.is_stopped,
-                acted: actions.is_some_and(did_something),
-                ..said("assistant", &exchange.reply)
-            };
-            [said("user", &exchange.request), reply]
-        });
-        let words = std::iter::once(asked.words.clone()).chain(self.steers());
         Allowed::new(Given {
             calls: calls.clone(),
             model_s: self.server.model.patience_s(),
@@ -639,8 +680,8 @@ impl<'a> Run<'a> {
             records,
             session: is_session(&asked.session).then(|| asked.session.clone()),
             run: asked.request.clone(),
-            history: history.collect(),
-            words: words.collect(),
+            history: asked.said_before(),
+            words: self.said(),
             stop: self.stop.clone(),
         })
     }
@@ -665,8 +706,7 @@ impl<'a> Run<'a> {
             held: watch::Sender::new(None),
         });
         let calls = Calls::new(server.model.clone(), turns.clone(), told);
-        let words = std::iter::once(asked.words.clone()).chain(self.steers());
-        let outside = Arc::new(Outside::new(words.collect(), server.filters.clone()));
+        let outside = Arc::new(Outside::new(self.said(), server.filters.clone()));
         // The web is the owner's own: nobody judges where their requests go.
         let judge = Judge::new(calls.clone(), outside.clone());
         let judge = (!asked.is_owner).then(|| Arc::new(judge));
@@ -680,7 +720,8 @@ impl<'a> Run<'a> {
         );
         let meter = server.meters.of(&key.0, asked.is_owner);
         // Commands of an earlier request go on in their engine, so this one goes there, too.
-        let found = server.rooms.takes(&key, &prepared.sees).await;
+        let found = server.rooms.takes(&key, &prepared).await;
+        let taken = Taken::new(&server.rooms, &key);
         let network = if let Some(stays) = &found {
             stays.network.serves(outside.clone(), judge.clone());
             stays.network.clone()
@@ -829,6 +870,7 @@ impl<'a> Run<'a> {
         let Talk {
             stays, mut reads, ..
         } = talk;
+        taken.lets_go();
         if goes_on {
             server.rooms.keeps(key.clone(), stays);
         } else {
@@ -886,6 +928,7 @@ impl<'a> Run<'a> {
         let key = talk.reads.beside_it.key.clone();
         let mut news = server.rooms.news(&key);
         news.extend(news_of(&asked.words));
+        talk.reads.hears_news(&news);
         let shut = talk.stays.prepared.shut.clone();
         let line = Start {
             request: &asked.request,

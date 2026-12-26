@@ -127,6 +127,11 @@ def _asks_for(asked: dict[str, Any], name: str) -> bool:
     return [tool["function"]["name"] for tool in asked.get("tools", ())] == [name]
 
 
+def _looks_at_work(asked: dict[str, Any]) -> bool:
+    """Whether this asks what the files and commands of a request are for."""
+    return _asks_for(asked, "verdict") and "written" in json.loads(asked["messages"][1]["content"])
+
+
 class _Handler(BaseHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -140,9 +145,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         strata = cast("Strata", self.server)
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        if strata.judges is not None and _asks_for(json.loads(body), "verdict"):
-            # How many calls are asked about at once is chance, so this counts nowhere.
-            nothing = {"prompt_tokens": 0, "completion_tokens": 0}
+        # How many calls are asked about at once is chance, and so is when the work is looked at
+        # beside them, so these count nowhere.
+        nothing = {"prompt_tokens": 0, "completion_tokens": 0}
+        if _looks_at_work(json.loads(body)):
+            fine = {**called("verdict", "v", verdict="allow"), "content": None}
+            answer = {**fine, "usage": nothing}
+        elif strata.judges is not None and _asks_for(json.loads(body), "verdict"):
             answer = {**strata.judges(body.decode()), "usage": nothing}
         elif strata.scope is not None and _asks_for(json.loads(body), "workspace_intent"):
             strata.asked.append(body)

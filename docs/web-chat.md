@@ -111,8 +111,8 @@ off, and `on` switches it on again. The next look-up goes by it, without a resta
 `jarvisctl doctor` says when one is off, and when `jarvis-tools` is missing.
 
 A third filter, `malware`, is about what a request writes and runs in a workspace, not about the web
-([ADR 0095](adr/0095-a-look-at-what-a-workspace-builds.md)). It is off as it ships, and `jarvisctl webchat filter malware on`
-switches it on. The served model then looks beside the work at what was written and run, for everyone but the owner. Only a
+([ADR 0095](adr/0095-a-look-at-what-a-workspace-builds.md)). `jarvisctl webchat filter malware off`
+switches it off. The served model looks beside the work at what was written and run, for everyone but the owner. Only a
 reply whose commands go on after it waits for that, for a minute at most. When two looks in a row refuse, the request
 writes, runs and reaches nothing more, its commands end, and one sentence says so. The files stay, and nothing is listed or logged. Without a judgment private work goes on, and only
 opening a site to others waits for one.
@@ -576,8 +576,11 @@ The chat lists what runs, with the newest line and a **Stop** button; other tabs
 
 When such a command ends, Jarvis goes on by itself, also with the page closed. The chat shows what began that reply. What you
 sent goes first and takes the news along. These replies count toward usage like any other, and after 20 in a row Jarvis
-waits for you. Deleting the chat, revoking the account, maintenance and a restart end its commands. After a restart
-the chat names those that were cut.
+waits for you. Deleting the chat, revoking the account, a restart and, for testers, maintenance end its commands, and
+the chat names those that were cut. Signing out ends only the reply: what a command has to tell waits for your next message.
+
+What a command prints is never taken for your words. A reply that begins this way works for your last message, so a
+site is opened to everyone only if you asked for that there.
 
 Each command has a network of its own, so a server is reachable only by the command that started it. While no reply is
 being written, a command reaches only hosts that were allowed when the last one ended.

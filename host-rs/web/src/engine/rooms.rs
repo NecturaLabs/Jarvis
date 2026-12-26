@@ -5,7 +5,6 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
@@ -53,8 +52,17 @@ pub type Key = (String, String);
 /// Whoever begins a turn for what a command has to tell.
 pub trait Hears: Send + Sync {
     fn news(&self, of: &Key, news: Vec<String>);
-    /// Whether the account may still have anything that runs.
-    fn may_go_on(&self, profile: &str) -> bool;
+    /// Why nothing of the account may run any more, if so.
+    fn ends(&self, profile: &str) -> Option<Why>;
+}
+
+/// Why the commands of an account end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    /// It is no longer let in, so nobody is left to tell.
+    Revoked,
+    /// The service is under maintenance. The chat's next request hears of it.
+    Closed,
 }
 
 /// What the running commands of a chat need. A request has it while it runs.
@@ -99,6 +107,29 @@ impl Room {
     }
 }
 
+/// The commands of a chat while a request has their engine. They end with it when the request does not get to
+/// its end, and are not listed any more.
+pub struct Taken(Option<(Arc<Rooms>, Key)>);
+
+impl Taken {
+    pub fn new(rooms: &Arc<Rooms>, key: &Key) -> Self {
+        Self(Some((rooms.clone(), key.clone())))
+    }
+
+    /// The request says itself what becomes of them.
+    pub fn lets_go(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        if let Some((rooms, key)) = self.0.take() {
+            rooms.end(&key.0, Some(&key.1), true);
+        }
+    }
+}
+
 /// Where a request notes what goes on beside its chat.
 pub struct Showing {
     pub rooms: Arc<Rooms>,
@@ -120,6 +151,9 @@ struct Written {
     /// Those that were cut, until the chat's next request heard of it.
     #[serde(default)]
     cut: Vec<Task>,
+    /// News that wait for that request.
+    #[serde(default)]
+    news: Vec<String>,
 }
 
 type File = BTreeMap<String, Written>;
@@ -175,12 +209,21 @@ impl Rooms {
     }
 
     fn reads(&self, profile: &str) {
-        self.change(profile, |file| {
-            for of in file.values_mut() {
+        let news = self.change(profile, |file| {
+            let mut news = Vec::new();
+            for (session, of) in file {
                 let running = std::mem::take(&mut of.running);
                 of.cut.extend(running);
+                if !of.news.is_empty() {
+                    news.push((session.clone(), of.news.clone()));
+                }
             }
+            news
         });
+        let mut waiting = held(&self.waiting);
+        for (session, news) in news.unwrap_or_default() {
+            waiting.insert((profile.to_owned(), session), news);
+        }
     }
 
     fn change<T>(&self, profile: &str, change: impl FnOnce(&mut File) -> T) -> Option<T> {
@@ -254,6 +297,7 @@ impl Rooms {
                 written.cut.extend(running);
                 if !is_told {
                     written.cut.clear();
+                    written.news.clear();
                 }
             }
         });
@@ -272,17 +316,23 @@ impl Rooms {
 
     /// News that the chat's next request takes along.
     pub fn waits(&self, key: &Key, news: Vec<String>) {
-        held(&self.waiting)
-            .entry(key.clone())
-            .or_default()
-            .extend(news);
+        let mut waiting = held(&self.waiting);
+        let all = waiting.entry(key.clone()).or_default();
+        all.extend(news);
+        let all = all.clone();
+        drop(waiting);
+        self.change(&key.0, |file| {
+            file.entry(key.1.clone()).or_default().news = all;
+        });
     }
 
     /// What a request of this chat begins with, once: what waited, and what was cut meanwhile.
     pub fn news(&self, key: &Key) -> Vec<String> {
         let mut news = held(&self.waiting).remove(key).unwrap_or_default();
         let cut = self.change(&key.0, |file| {
-            file.get_mut(&key.1).map(|of| std::mem::take(&mut of.cut))
+            let of = file.get_mut(&key.1)?;
+            of.news.clear();
+            Some(std::mem::take(&mut of.cut))
         });
         for task in cut.flatten().unwrap_or_default() {
             let words = CUT.words().replace("{id}", &task.id);
@@ -300,7 +350,7 @@ impl Rooms {
 
     /// The engine whose commands go on in this chat, for its next request. It has to see the same files:
     /// where the user shut more since, its commands end.
-    pub async fn takes(&self, key: &Key, sees: &[OsString]) -> Option<Stays> {
+    pub async fn takes(&self, key: &Key, now: &Prepared) -> Option<Stays> {
         let room = held(&self.open).get(key).cloned()?;
         let (gives, given) = oneshot::channel();
         room.orders.send(Order::Leave(gives)).ok()?;
@@ -310,7 +360,8 @@ impl Rooms {
             return None;
         };
         let stays = given.ok()?;
-        if stays.prepared.sees != sees {
+        // A name is shut before there is a file of it.
+        if stays.prepared.sees != now.sees || stays.prepared.shut != now.shut {
             self.end(&key.0, Some(&key.1), true);
             ends(stays).await;
             return None;
@@ -367,8 +418,8 @@ impl Rooms {
                 biased;
                 // First, so that no command that prints without end keeps it from being asked.
                 _ = asks.tick() => {
-                    if !self.hears.get().is_none_or(|hears| hears.may_go_on(&key.0)) {
-                        self.end(&key.0, None, false);
+                    if let Some(why) = self.hears.get().and_then(|hears| hears.ends(&key.0)) {
+                        self.end(&key.0, None, why == Why::Closed);
                         break;
                     }
                 }
@@ -453,8 +504,8 @@ mod tests {
     impl Hears for Nobody {
         fn news(&self, _: &Key, _: Vec<String>) {}
 
-        fn may_go_on(&self, _: &str) -> bool {
-            true
+        fn ends(&self, _: &str) -> Option<Why> {
+            None
         }
     }
 
@@ -509,6 +560,37 @@ mod tests {
         assert_eq!(after.news(&mine), [""; 0]);
         assert_eq!(after.of(&mine), (vec![], vec![]));
         assert!(!state.0.join("one").join(FILE).exists());
+    }
+
+    #[test]
+    fn news_that_wait_outlive_a_restart_and_go_with_a_deleted_chat() {
+        let state = state();
+        let (mine, other) = (key("one", "a"), key("one", "b"));
+        let before = rooms(&state);
+        before.waits(&mine, vec!["b1 ended.".to_owned()]);
+        before.waits(&mine, vec!["b2 ended.".to_owned()]);
+        before.waits(&other, vec!["b3 ended.".to_owned()]);
+        let after = rooms(&state);
+        after.end("one", Some("b"), false);
+        assert_eq!(after.news(&other), [""; 0]);
+        assert_eq!(after.news(&mine), ["b1 ended.", "b2 ended."]);
+        assert_eq!(rooms(&state).news(&mine), [""; 0]);
+        assert!(!state.0.join("one").join(FILE).exists());
+    }
+
+    #[test]
+    fn a_request_that_comes_to_nothing_leaves_no_command_listed() {
+        let state = state();
+        let rooms = Arc::new(rooms(&state));
+        let of = key("one", "a");
+        let (room, _orders) = Room::new();
+        rooms.shows(&of, &room, vec![task("b1")]);
+        Taken::new(&rooms, &of).lets_go();
+        assert_eq!(rooms.of(&of).0.len(), 1);
+        drop(Taken::new(&rooms, &of));
+        let (running, cut) = rooms.of(&of);
+        assert_eq!((running.len(), cut.len()), (0, 1));
+        assert!(!rooms.stop(&of, "b1"));
     }
 
     #[test]

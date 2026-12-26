@@ -163,8 +163,8 @@ fn zip(file: &mut (impl Read + Seek), deep: usize, ends: Instant) -> Result<Foun
         if raw.encrypted() {
             return Err(Refusal::Locked);
         }
-        if raw.is_dir() || raw.is_symlink() {
-            continue;
+        if raw.is_dir() {
+            continue; // A link is looked at, too: who unpacks it may write what stands there as a file.
         }
         let name = String::from_utf8_lossy(raw.name_raw()).into_owned();
         drop(raw);

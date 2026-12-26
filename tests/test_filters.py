@@ -82,14 +82,15 @@ def test_a_filter_has_cases_for_both_sides(file: Path) -> None:
     assert len({json.dumps(case) for case in asked}) == len(asked)
 
 
-def test_only_the_two_of_the_web_are_on_before_anybody_switched_one() -> None:
-    """What is built is judged once a run with the model refused no allowed case (ADR 0095)."""
+def test_all_are_on_before_anybody_switched_one() -> None:
+    """A run with the model refused no allowed case of any of them (ADR 0079, 0095)."""
     files = [_read(file) for file in FILES]
     assert {said["name"]: said["at"] for said in files if said["on_at_first"]} == {
+        "malware": "work",
         "minors": "web",
         "violence": "web",
     }
-    assert filterswitch.off() == ["malware"]
+    assert filterswitch.off() == []
 
 
 def test_only_these_filters_have_no_switch() -> None:
@@ -110,7 +111,7 @@ def test_only_a_plain_choice_switches_a_filter_off(kept: str) -> None:
     file = host_state_dir() / filterswitch.FILE
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(kept)
-    assert filterswitch.off() == ["malware"]  # off as it ships
+    assert filterswitch.off() == []
 
 
 def test_a_link_in_place_of_the_choice_is_not_followed(tmp_path: Path) -> None:
@@ -118,4 +119,4 @@ def test_a_link_in_place_of_the_choice_is_not_followed(tmp_path: Path) -> None:
     file = host_state_dir() / filterswitch.FILE
     file.parent.mkdir(parents=True, exist_ok=True)
     file.symlink_to(tmp_path / "other.json")
-    assert filterswitch.off() == ["malware"]  # off as it ships
+    assert filterswitch.off() == []

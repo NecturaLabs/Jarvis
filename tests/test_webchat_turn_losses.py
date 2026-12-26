@@ -241,7 +241,7 @@ DAMAGED: list[dict[str, Any]] = [
     {"steers": None},
     {"steers": ["In metres.", 1]},
     {"steers": ["x"] * 17},
-    {"steers": ["x" * 10_001]},
+    {"steers": ["x" * 13_001]},
     {"provenance": None},
     {"provenance": ["web"]},
     {"work": "x"},
@@ -255,7 +255,7 @@ def test_nobody_goes_on_from_a_damaged_checkpoint(beside: Asks) -> None:
         "provenance": {}, "work": {},
     }  # fmt: skip
     assert beside.ask(said("At noon."), resume=kept).ended == "At noon."
-    most = {"steers": ["x" * 10_000, *["x"] * 15]}
+    most = {"steers": ["x" * 13_000, *["x"] * 15]}
     assert beside.ask(said("At noon."), resume=kept | most).ended == "At noon."
     for parts in DAMAGED:
         told = beside.ask(resume=_changed(kept, parts))

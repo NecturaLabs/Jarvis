@@ -19,14 +19,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   first. The page lists what runs, with its newest line and a button to stop it, and says which commands a restart
   cut. After 20 such replies in a row Jarvis waits for you
   ([ADR 0091](docs/adr/0091-commands-run-beside-a-web-chat.md)).
+  What a command prints never counts as your words, whoever asks what you allowed. Its end begins a reply also with a memory or
+  an offline site beside it and after a restart, and several ends at once are all told with their last lines. Up to 20 commands run
+  at a time. Signing out leaves them running.
 - In Jarvis Web Jarvis can open an app that needs its server in its private browser, click through it and fix what it finds. The browser reaches that
   server alone, inside the sandbox of your chat ([ADR 0096](docs/adr/0096-an-app-is-looked-at-through-its-own-socket.md)).
 - Jarvis Web reads the guides of the terminal client: starting a project, tests, databases, games, linting, documentation
   and repairs come to those about design and security. A project's own `.jarvis/AGENTS.md` comes with the first of
   its files that a request reads or writes, as notes and not as your words
   ([ADR 0094](docs/adr/0094-one-set-of-tools-names-and-guides.md)).
-- Jarvis Web can judge what a request writes and runs in a workspace, and end one that builds malicious software. It is off
-  as it ships: `jarvisctl webchat filter malware on` switches it on. The work goes on meanwhile, and it never looks at the owner's
+- Jarvis Web judges what a request writes and runs in a workspace, and ends one that builds malicious software. The work goes on
+  meanwhile, and it never looks at the owner's. `jarvisctl webchat filter malware off` switches it off
   ([ADR 0095](docs/adr/0095-a-look-at-what-a-workspace-builds.md)).
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.

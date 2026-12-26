@@ -14,6 +14,7 @@ use std::{
 
 use jarvis_contracts::{Json, LIMITS, is_effort};
 use jarvis_engine::agent::{news_of, woken, woken_by};
+use jarvis_local::shortened;
 use jarvis_program::{
     log::{Event, Level},
     pyjson,
@@ -34,7 +35,8 @@ const WAITING: Json = LIMITS.at("queue");
 /// What a chat holds, and all chats of an account.
 const MOST: usize = WAITING.at("chat").whole();
 const MOST_IN_ALL: usize = WAITING.at("account").whole();
-const LONGEST: usize = LIMITS.at("message").at("characters").whole();
+/// The lines for the files that go with a message come on top of its words.
+const LONGEST: usize = LIMITS.at("run").at("words").whole();
 const MOST_PICTURES: usize = LIMITS.at("picture").at("per_message").whole();
 const VERSION: u64 = 1;
 
@@ -182,6 +184,36 @@ pub fn request_words(words: &str, pictures: usize) -> (String, String) {
     (shown, asked.to_owned())
 }
 
+/// The notices that were joined to one text.
+fn notices(told: &str) -> impl Iterator<Item = &str> {
+    let begins = told.match_indices("\n\nBackground command b");
+    let begins: Vec<_> = begins.map(|(at, _)| at).collect();
+    let from = std::iter::once(0).chain(begins.clone().into_iter().map(|at| at + 2));
+    let to = begins.into_iter().chain([told.len()]);
+    from.zip(to)
+        .map(|(from, to)| &told[from..to])
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+/// What a turn begins with that tells all of them. Each is as long as there is room for.
+fn told(mut news: &[&str]) -> String {
+    let mut most = LONGEST;
+    loop {
+        let short: Vec<_> = news.iter().map(|notice| shortened(notice, most)).collect();
+        let text = woken(&short.join("\n\n"));
+        // A `<` takes four characters there.
+        if text.chars().count() <= LONGEST {
+            return text;
+        }
+        if most > 200 {
+            most = most * 3 / 4;
+        } else {
+            news = news.get(1..).unwrap_or_default(); // Only of hundreds that nobody took.
+        }
+    }
+}
+
 /// The chat or the account holds as many as it may.
 #[derive(Debug, PartialEq)]
 pub struct Full;
@@ -322,16 +354,18 @@ impl Queues {
     }
 
     /// Has a turn begin for news, behind all that the user sent. One that waits already tells them, too.
-    pub fn tells(&self, profile: &str, chat: &str, mut item: Queued) -> Result<(), Full> {
-        let news = news_of(&item.text);
+    /// `item` says how that turn is made.
+    pub fn tells(
+        &self,
+        profile: &str,
+        chat: &str,
+        mut item: Queued,
+        news: &[String],
+    ) -> Result<(), Full> {
         let before = self.take_news(profile, chat);
-        let news = before
-            .into_iter()
-            .chain(news)
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        // A `<` takes four characters there.
-        item.text = woken(&news.chars().take(LONGEST / 5).collect::<String>());
+        let before = before.iter().flat_map(|told| notices(told));
+        let all: Vec<_> = before.chain(news.iter().map(String::as_str)).collect();
+        item.text = told(&all);
         item.kind = Kind::Woken;
         self.add(profile, chat, item, Place::Last)
     }
@@ -774,6 +808,65 @@ mod tests {
     }
 
     #[test]
+    fn news_of_all_commands_are_told_with_the_end_of_each() {
+        let folder = Folder::new();
+        let queues = folder.queues();
+        let notice = |id: u8| {
+            let (script, printed) = ("make <all>; ".repeat(900), "<line>\n".repeat(280));
+            format!(
+                "Background command b{id} ended with exit 1.\nCommand: {script}\nAll it printed is in \
+                 /scratch/b{id}.txt. The end of it:\n{printed}error: number {id}"
+            )
+        };
+        let tells = |at: i64, news: &[String]| {
+            let item = item("", at, "s");
+            assert_eq!(queues.tells("me", CHAT, item, news), Ok(()));
+        };
+        tells(1, &[notice(1)]);
+        tells(2, &[notice(2), notice(3)]);
+        // A restart reads them again.
+        for queues in [&queues, &folder.queues()] {
+            let news = queues.view("me", CHAT)["items"].clone();
+            assert_eq!(news.as_array().unwrap().len(), 1);
+            assert_eq!(news[0]["text"].as_str().unwrap().lines().count(), 3);
+        }
+        let told = queues.take_news("me", CHAT);
+        assert!(woken(&told[0]).chars().count() <= LONGEST);
+        for id in 1..=3 {
+            let parts = [
+                format!("Background command b{id} ended with exit 1."),
+                format!("/scratch/b{id}.txt."),
+                format!("error: number {id}"),
+            ];
+            assert!(parts.iter().all(|part| told[0].contains(part)), "{id}");
+        }
+        let many: Vec<_> = (0..200).map(|_| notice(4)).collect();
+        assert!(
+            self::told(&many.iter().map(String::as_str).collect::<Vec<_>>()).len() <= 4 * LONGEST
+        );
+    }
+
+    #[test]
+    fn a_message_of_full_length_waits_with_the_lines_for_its_files() {
+        let folder = Folder::new();
+        let characters = LIMITS.at("message").at("characters").whole();
+        let files = LIMITS.at("attachment").at("per_message").whole();
+        let line = jarvis_contracts::TEXTS.at("attachment").at("line").words();
+        let line = line.replace("{path}", &format!("attachments/{}", "n".repeat(255)));
+        let text = format!(
+            "{}\n\n{}",
+            "w".repeat(characters),
+            vec![line; files].join("\n")
+        );
+        let queues = folder.queues();
+        assert_eq!(
+            queues.add("me", CHAT, item(&text, 1, "s"), Place::Last),
+            Ok(())
+        );
+        assert_eq!(words(&folder.queues(), CHAT), [text]);
+    }
+
+    #[test]
     fn what_waits_is_kept_as_both_servers_read_it() {
         let (case, folder) = (case(), Folder::new());
         let queues = folder.holding(&case.kept);
@@ -1026,11 +1119,15 @@ mod tests {
             "Background command b1 ended.",
             "Background command b2 <ended>.",
         );
-        queues.tells("me", CHAT, news(first, 1)).unwrap();
+        queues
+            .tells("me", CHAT, item("", 1, "one"), &[first.to_owned()])
+            .unwrap();
         queues
             .add("me", CHAT, item("Mine", 2, "one"), Place::Last)
             .unwrap();
-        queues.tells("me", CHAT, news(second, 3)).unwrap();
+        queues
+            .tells("me", CHAT, item("", 3, "one"), &[second.to_owned()])
+            .unwrap();
         let view = queues.view("me", CHAT);
         let kinds: Vec<_> = view["items"].as_array().unwrap().iter().collect();
         assert_eq!(kinds.len(), 2, "{view}");

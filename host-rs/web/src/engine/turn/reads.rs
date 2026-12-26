@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use jarvis_engine::agent::news_of;
 use jarvis_gate::{Heard, web::allow::is_misplaced};
 use jarvis_program::{
     log::{Event as Log, Level, as_code},
@@ -354,6 +355,13 @@ impl Reads {
         self.saw_after(heard, has_web);
     }
 
+    /// Takes in what commands beside the chat have to tell. None of it is the user's.
+    pub fn hears_news(&mut self, news: &[String]) {
+        for text in news {
+            self.saw(heard::plain(heard::SHELL, text));
+        }
+    }
+
     /// The same, where it is known whether text of the web was there before it.
     fn saw_after(&mut self, heard: Heard, has_web: bool) {
         if heard::origin_gives_addresses(&heard.origin) {
@@ -413,7 +421,8 @@ impl Reads {
     /// what the memory holds.
     pub async fn stands_beside(&mut self, asked: &TurnAsked) -> Vec<String> {
         let mut beside = vec![attached(asked).await, asked.offline.clone()];
-        if self.beside.tools.has("memory_search") {
+        // What a command printed asks for nothing that the memory holds.
+        if self.beside.tools.has("memory_search") && news_of(&asked.words).is_none() {
             let (words, profile) = (asked.words.clone(), asked.profile.clone());
             // Later than this it is of no use, and it ends by itself.
             let until = Until::after(jarvis_tools_memory::recall_limit());

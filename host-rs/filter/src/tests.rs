@@ -293,8 +293,9 @@ fn what_is_built_and_what_leaves_have_filters_of_their_own() {
     let left = Filters::among(known, At::Work, &off[..1]).unwrap();
     assert_eq!(left.0[0].name, "reef");
     assert!(Filters::among(known, At::Work, &off).is_none());
-    // As it ships nobody asks what is built.
-    assert!(Filters::of_work(&off_at_first()).is_none());
+    // As it ships what is built is judged, too, until somebody switches that off.
+    assert_eq!(Filters::of_work(&off_at_first()).unwrap().0.len(), 1);
+    assert!(Filters::of_work(&["malware".to_owned()]).is_none());
     for filter in &all().0 {
         assert_eq!(filter.at, At::Web);
     }

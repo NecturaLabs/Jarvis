@@ -686,6 +686,10 @@ impl Api {
             Access::Refused(why) => return Ok(shown(asked, no(why))),
         };
         let is_zip = format == "zip";
+        if is_zip && asked.is_from_computer() {
+            // Nobody looks into the folder, and there a program would lie outside every sandbox.
+            return Ok(shown(asked, no((400, text("download_format")))));
+        }
         let busy = || shown(asked, no((429, text("download_busy"))));
         let found = if is_zip {
             let Some(_walking) = self.walks.begin(profile, PATIENCE) else {

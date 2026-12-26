@@ -29,7 +29,7 @@ waiting is left.
 - A command is over when its own process is, whatever it left running.
 - On Linux and macOS a command has a process group, on Windows a job object that also ends with Jarvis itself.
 - The end of a command is data. The turn that it begins holds no words of the user and permits nothing new.
-- Three commands at once, four hours and 256 MB of output each, 20 turns in a row without the user.
+- Twenty commands at once, four hours and 256 MB of output each, 20 turns in a row without the user.
 - They end with the chat, the sign-in and the trust in the folder. Nothing survives the client.
 - Only the terminal chat begins turns by itself. One-shot requests, editors and calls are told to wait instead.
 

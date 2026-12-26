@@ -16,7 +16,6 @@ use std::{
 
 use jarvis_accounts::site::is_closed;
 use jarvis_contracts::{Json, LIMITS, TEXTS};
-use jarvis_engine::agent::woken;
 use jarvis_model::spent::Spent;
 use jarvis_program::log::{Event, Level, Outcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
@@ -40,7 +39,7 @@ use super::{
     turn::{Asked, Cost, Hears, Message, Over, Title, Work},
 };
 use crate::{
-    engine::rooms::{Hears as HearsTasks, Key},
+    engine::rooms::{Hears as HearsTasks, Key, Why},
     link::{Link, Question},
     store::{
         access::Access,
@@ -235,8 +234,17 @@ impl HearsTasks for Ears {
         }
     }
 
-    fn may_go_on(&self, profile: &str) -> bool {
-        self.0.upgrade().is_some_and(|life| life.approved(profile))
+    fn ends(&self, profile: &str) -> Option<Why> {
+        let Some(life) = self.0.upgrade() else {
+            return Some(Why::Closed); // The server stops.
+        };
+        if !life.approved(profile) {
+            return Some(Why::Revoked);
+        }
+        // An owner who cannot be looked up now is not turned out for that.
+        let is_closed =
+            is_closed(&life.maintenance) && !life.access.is_owner(profile).unwrap_or(true);
+        is_closed.then_some(Why::Closed)
     }
 }
 
@@ -335,16 +343,15 @@ impl Life {
             return self.engines.rooms.waits(of, news);
         };
         let profile = &of.0;
-        let Ok(new) = Queued::new(woken(&news.join("\n\n"))) else {
+        let Ok(new) = Queued::new(String::new()) else {
             return self.engines.rooms.waits(of, news);
         };
         let item = Queued {
-            text: new.text,
             id: new.id,
             at: new.at,
             ..item
         };
-        if self.queues.tells(profile, &chat, item).is_err() {
+        if self.queues.tells(profile, &chat, item, &news).is_err() {
             return self.engines.rooms.waits(of, news);
         }
         let count = lock(&self.alone)
@@ -743,7 +750,8 @@ impl Life {
         block_in_place(|| {
             let is_all = told.cut || !self.approved(&run.profile);
             let chat = (!is_all).then_some(&*hear.meta.session);
-            if is_all || is_gone {
+            // Who only signed out has the chat still. What its commands have to tell waits there.
+            if is_all || is_gone && !told.signed_out {
                 self.engines.rooms.end(&run.profile, chat, told.cut);
             }
         });
