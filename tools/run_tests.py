@@ -4,7 +4,8 @@
 
 """Run pytest across parallel worker processes with balanced sharding and optional coverage.
 
-Without extra dependencies, this splits test files into size-balanced buckets across CPU cores,
+Without extra dependencies, this splits test files, and the tests of the slowest files (`PIECES`),
+into size-balanced buckets across CPU cores,
 runs each shard in its own process with audio cut, and combines per-shard coverage files into
 the repository's `.coverage` database so `coverage report` and `tools/check_coverage.py` work
 unchanged.
@@ -161,6 +162,9 @@ def _run_shard(idx: int, shard: Sequence[Piece], cfg: _RunConfig) -> tuple[int, 
     env["PIPEWIRE_REMOTE"] = "/nonexistent"
     env["PULSE_SERVER"] = "unix:/nonexistent"
     env["PYTHONFAULTHANDLER"] = "1"
+    if any(piece.of > 1 for piece in shard):
+        # Every process must give a test the same name, also one that is made from a set.
+        env["PYTHONHASHSEED"] = "0"
     shard_tmp = cfg.base_tmp / f"s{idx}"
     shard_tmp.mkdir(parents=True, exist_ok=True)
     env["TMPDIR"] = str(shard_tmp)
@@ -221,7 +225,7 @@ def _execute_shards(
             results.append(res)
             idx, code, secs, _out = res
             status = "PASS" if code in OK_EXITS else f"FAIL({code})"
-            count = len(shards[idx - 1])
+            count = len({piece.path for piece in shards[idx - 1]})
             print(
                 f"[shard {idx}/{len(shards)}] {status} ({count} files, {secs:.1f}s)",
                 file=sys.stderr,
@@ -296,7 +300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=int,
         nargs=2,
         metavar=("INDEX", "TOTAL"),
-        help="run one of TOTAL disjoint groups of test files (INDEX starts at 1)",
+        help="run one of TOTAL disjoint groups of tests (INDEX starts at 1)",
     )
     parser.add_argument("files", nargs="*", help="test files to run (default: all tests/test_*.py)")
     args, extra = parser.parse_known_args(argv)

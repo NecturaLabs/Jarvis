@@ -33,8 +33,9 @@ def test_the_pieces_of_a_file_hold_each_of_its_tests_once(
     shutil.copy(Path(__file__).with_name("conftest.py"), tmp_path / "tests")
     (tmp_path / name).write_text(
         "import pathlib, pytest\n\n"
-        "@pytest.mark.parametrize('n', range(10))\n"
-        "def test_n(n):\n    with open('ran', 'a') as ran:\n        ran.write(f'{n} ')\n",
+        # A set's order, and so which name a value gets, goes by the hash seed.
+        "@pytest.mark.parametrize('n', {(str(n),) for n in range(10)})\n"
+        "def test_n(n):\n    with open('ran', 'a') as ran:\n        ran.write(f'{n[0]} ')\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
