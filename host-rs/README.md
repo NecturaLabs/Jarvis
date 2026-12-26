@@ -483,8 +483,8 @@ hooks of their own. `JARVIS_AGENT_STAND` names its program; without it they take
 skipped, or fail with `JARVIS_NEEDS_SANDBOX`.
 
 The `Host programs` workflow
-(`.github/workflows/host-programs.yml`) runs all of them: one job builds the programs, and jobs side by side test
-them. Name a new test file in the step of its group there. The `Rust
+(`.github/workflows/host-programs.yml`) runs all of them: one job builds the programs, jobs side by side test
+them, and one compiles them on Arch. Name a new test file in the step of its group there. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.
 
 ## `kinds`: what a file is

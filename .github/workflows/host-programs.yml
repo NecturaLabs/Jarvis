@@ -677,7 +677,7 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync python tools/run_tests.py --workers 4 tests/test_schedule*.py tests/test_voice.py
+          uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_schedule*.py tests/test_voice.py
 
       - name: The shell commands' tests, with the program at work
         if: ${{ !cancelled() && matrix.group == 'computer' }}
@@ -829,6 +829,45 @@ jobs:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_LOG_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/written
         run: uv run --no-sync pytest -q tests/test_log_program.py
+
+  # A PC without a build of its own compiles the programs, and some of the crates bring C.
+  arch:
+    name: Build the programs on Arch
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36 # base-devel
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGES: https://archive.archlinux.org/repos/2026/12/21 # the packages of that day, signed
+    steps:
+      - name: Install the tools
+        run: |
+          set -euo pipefail
+          echo "Server = $PACKAGES/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
+          # The archive is slow at times. What came before stays, so each try goes on from there.
+          for try in 1 2 3 4 5; do
+            pacman -Syyuu --noconfirm --needed --disable-download-timeout git rustup && break
+            [ "$try" -lt 5 ] && sleep 15
+          done
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the programs
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bins --manifest-path host-rs/Cargo.toml
+          host-rs/target/release/jarvis-engine --version
 
   # In Arch, the system Jarvis runs on: the engine's sandboxes show a command that system's own folders.
   engine:

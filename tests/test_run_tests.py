@@ -24,6 +24,18 @@ def test_partitions_never_lose_or_repeat_files(tmp_path: Path) -> None:
     assert sorted(assigned) == [run_tests.Piece(file) for file in sorted(files)]
 
 
+def test_a_file_that_is_not_there_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_here.py").write_text("def test_it():\n    pass\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as refused:
+        run_tests.main(["tests/test_here.py", "tests/test_renamed.py"])
+    assert refused.value.code == 2
+    assert "no such test file: tests/test_renamed.py" in capsys.readouterr().err
+
+
 def test_the_pieces_of_a_file_hold_each_of_its_tests_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
