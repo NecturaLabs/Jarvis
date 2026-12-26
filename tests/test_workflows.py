@@ -763,6 +763,9 @@ def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:
     assert text.count("run: bash cli-rs/verify.sh ") == text.count('-msvc "$PART"\n') + text.count(
         '-musl "$PART"\n'
     ) + text.count('-darwin "$PART"\n')
+    # The part that packs the client is the one that hands it over.
+    assert text.count("- uses: actions/upload-artifact@") == len(systems)
+    assert text.count("        if: matrix.part == 'release'\n") == len(systems)
     # What one part leaves out is what the other tests.
     assert "cargo test --locked -p jarvis-rs " in script
     assert "cargo test --locked --workspace --exclude jarvis-rs " in script
