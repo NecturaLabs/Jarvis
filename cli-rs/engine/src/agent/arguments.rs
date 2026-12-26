@@ -4,8 +4,8 @@ use super::*;
 /// Longest section one `write_file` call may carry. The model is asked for shorter ones.
 pub(super) const MAX_WRITE: u64 = 64 * 1024;
 
-/// How long to wait. A longer time than can be waited is as good as the longest.
-const WAITS: [&str; 2] = ["timeout_s", "wait_s"];
+/// How long to wait, and how many lines to show around a match. More than there can be is as good as the most.
+const CLAMPED: [&str; 3] = ["timeout_s", "wait_s", "context"];
 
 pub(super) fn trim_arg(value: &mut Value, key: &str) {
     if let Some(Value::String(text)) = value.get_mut(key) {
@@ -34,13 +34,26 @@ pub(super) fn validate(schemas: &[Value], name: &str, args: &mut Value) -> bool 
         }
     }
     let parameters = &schema["function"]["parameters"];
-    for key in WAITS {
+    if name == "search_files"
+        && let Some(pattern) = args["regex"].as_str().map(str::to_owned)
+        && !pattern.is_empty()
+    {
+        // The pattern itself, where the call only asks whether the query is one.
+        match pattern.as_str() {
+            "true" | "false" => args["regex"] = json!(pattern == "true"),
+            _ => {
+                args["query"] = json!(pattern);
+                args["regex"] = json!(true);
+            }
+        }
+    }
+    for key in CLAMPED {
         let range = &parameters["properties"][key];
         if let (Some(least), Some(most)) = (range["minimum"].as_i64(), range["maximum"].as_i64())
-            && let Some(time) = args.get_mut(key)
-            && let Some(asked) = time.as_i64()
+            && let Some(number) = args.get_mut(key)
+            && let Some(asked) = number.as_i64()
         {
-            *time = json!(asked.clamp(least, most));
+            *number = json!(asked.clamp(least, most));
         }
     }
     if name != "write_file" {
@@ -125,7 +138,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_wait_past_its_range_is_no_reason_to_refuse_a_command() {
+    fn a_pattern_in_place_of_the_flag_is_what_is_searched_for() {
+        let spec = tools::CATALOG["tools"].as_array().unwrap();
+        let schemas: Vec<_> = spec.iter().map(|tool| tool["schema"].clone()).collect();
+        for (args, wanted) in [
+            (
+                json!({"regex":"share\\(","path":"a"}),
+                json!({"query":"share\\(","regex":true,"path":"a"}),
+            ),
+            (
+                json!({"regex":"share\\(","query":"share"}),
+                json!({"query":"share\\(","regex":true}),
+            ),
+            (
+                json!({"regex":"true","query":"a.b"}),
+                json!({"query":"a.b","regex":true}),
+            ),
+            (
+                json!({"regex":false,"query":"a.b"}),
+                json!({"query":"a.b","regex":false}),
+            ),
+        ] {
+            let mut given = args.clone();
+            assert!(validate(&schemas, "search_files", &mut given), "{args}");
+            assert_eq!(given, wanted);
+        }
+    }
+
+    #[test]
+    fn a_number_past_its_range_is_no_reason_to_refuse_a_call() {
         let spec = tools::CATALOG["tools"].as_array().unwrap();
         let schemas: Vec<_> = spec.iter().map(|tool| tool["schema"].clone()).collect();
         for (name, key, asked, given) in [
@@ -133,12 +174,13 @@ mod tests {
             ("run_command", "timeout_s", json!(0), json!(1)),
             ("run_command", "timeout_s", json!(30), json!(30)),
             ("command_output", "wait_s", json!(300), json!(60)),
+            ("search_files", "context", json!(8), json!(3)),
         ] {
             let mut args = json!({key:asked});
-            args[if name == "run_command" {
-                "command"
-            } else {
-                "id"
+            args[match name {
+                "run_command" => "command",
+                "search_files" => "query",
+                _ => "id",
             }] = json!("b1");
             assert!(validate(&schemas, name, &mut args), "{args}");
             assert_eq!(args[key], given);
@@ -160,7 +202,7 @@ mod tests {
         assert!(named.contains("query") && named.contains("glob"), "{named}");
         for args in [
             json!({"query":"x","mode":"lines"}),
-            json!({"query":"x","context":5}),
+            json!({"query":"x","context":"some"}),
         ] {
             assert!(why(args).starts_with("Not run: "));
         }

@@ -375,8 +375,10 @@ fn a_checkpoint_of_the_first_format_can_be_read() {
             fields.keys().cloned().collect()
         };
         let mut gone: Vec<_> = names(&old).difference(&names(&now)).cloned().collect();
-        // Nothing reads it any more: a check that needs a shell runs since then.
-        gone.retain(|name| name != "inspection_only");
+        // Nothing reads these any more: a check that needs a shell runs since then, and larger
+        // code work is no longer sent back for an audit.
+        let dropped = ["inspection_only", "reviewed", "code_files"];
+        gone.retain(|name| !dropped.contains(&name.as_str()));
         assert!(gone.is_empty(), "{part}: {gone:?}");
     }
 }
@@ -845,8 +847,7 @@ fn every_note_of_the_engine_is_known_again() {
         notes::NO_WORDS.to_owned(),
         notes::NO_EVIDENCE.to_owned(),
         notes::report("exit <1>"),
-        both(&notes::open_tasks(3), notes::REVIEW),
-        both(&notes::lint(asked), notes::REVIEW),
+        both(&notes::open_tasks(3), &notes::lint(asked)),
         notes::without_tasks(&list).unwrap(),
         notes::without_tasks(&both(notes::LAST, &list)).unwrap(),
         work,
@@ -924,7 +925,7 @@ fn a_result_from_before_the_restart_is_told_without_a_second_call() {
 #[test]
 fn a_checkpoint_holds_no_task_in_the_users_place() {
     let run = |n: usize| calls(&[("run_command", json!({"command":format!("make {n}")}))]);
-    let (mut rt, first) = with_checkpoints((0..4).map(run).chain([say("Built.")]).collect());
+    let (mut rt, first) = with_checkpoints((0..9).map(run).chain([say("Built.")]).collect());
     // From a chat, so the engine has not looked at it.
     rt.host.conv.data["plan"] = json!([{"content":"Dig\nand plant","status":"pending"}]);
     let go = AtomicBool::new(false);

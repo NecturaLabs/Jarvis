@@ -78,12 +78,14 @@ impl Local {
         out
     }
 
-    /// Save or forget one note. `seen` is text from tools, whose words are never the user's.
-    pub fn remember_note(&mut self, args: &Value, seen: &[String]) -> Value {
-        self.change_note(args, seen).unwrap_or_else(Error::value)
+    /// Save or forget one note. `seen` is text from tools, whose words are never the user's, and
+    /// `chat` what the user said before this request.
+    pub fn remember_note(&mut self, args: &Value, seen: &[String], chat: &str) -> Value {
+        self.change_note(args, seen, chat)
+            .unwrap_or_else(Error::value)
     }
 
-    fn change_note(&mut self, args: &Value, seen: &[String]) -> Result<Value> {
+    fn change_note(&mut self, args: &Value, seen: &[String], chat: &str) -> Result<Value> {
         let note = args["note"]
             .as_str()
             .unwrap_or_default()
@@ -124,6 +126,13 @@ impl Local {
             }
             if known.is_some() {
                 return Ok(json!({"ok":true,"text":format!("Already saved for {place}")}));
+            }
+            // The model once made up a wish of the user's and saved it for every chat.
+            let said = format!("{chat}\n{}", self.turn.owner);
+            if !jarvis_grounding::touches(jarvis_grounding::Side::Client, &note, &said) {
+                return Err(Error::invalid(
+                    "Not saved: the user said nothing of this. Save only what they said should last, in their words.",
+                ));
             }
             notes.push(note);
             format!("Saved for {place}")

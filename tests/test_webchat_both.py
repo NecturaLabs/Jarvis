@@ -276,7 +276,7 @@ def test_a_part_of_a_long_file_is_changed_and_a_file_keeps_its_encoding(web: Pro
     model = ListModel(
         [
             called("write_file", "w1", path="long.txt", **change),
-            called("read_file", "r1", path="long.txt", from_line=19_999),
+            called("read_file", "r1", path="long.txt", offset=19_999, lines=4),
             called("write_file", "w2", path="long.txt", **change),
             called("read_file", "r2", path="wide.txt"),
             called("write_file", "w3", path="wide.txt", mode="append", content="é\n"),
@@ -284,8 +284,10 @@ def test_a_part_of_a_long_file_is_changed_and_a_file_keeps_its_encoding(web: Pro
         ]
     )
     web.ask(model, "Replace old with new in long.txt and add a line to wide.txt.")
-    unread, _, _, wide, _ = _results(model)
-    assert "read" in unread.lower()
+    first, part, _, wide, _ = _results(model)
+    # The passage to the letter, once in the file, is enough. Asked again, it changes nothing more.
+    assert first.startswith("Wrote")
+    assert "new" in part
     assert (files / "long.txt").read_text() == f"{long}new\n{long}"
     assert "Tide é" in wide
     assert (files / "wide.txt").read_bytes() == "Tide é\nold\né\n".encode("utf-16")
@@ -804,7 +806,7 @@ def test_an_artifact_read_in_part_stays_as_it_is_until_the_rest_was_read(web: Pr
 
 def test_every_page_of_an_artifact_somebody_changed_can_be_read_again(web: Program) -> None:
     line = "The tide is high at noon and low at six, and the harbour is calm.\n"
-    file, seen = _earlier(web, line * 500), list[str]()
+    file, seen = _earlier(web, line * 400), list[str]()  # two pages hold it
 
     def step(messages: list[dict[str, Any]]) -> dict[str, Any]:
         """Read the two pages, delete it once somebody changed it, and do the same again."""
@@ -814,7 +816,7 @@ def test_every_page_of_an_artifact_somebody_changed_can_be_read_again(web: Progr
             assert page is not None
             return called("read_file", f"r{len(seen)}", path=TIDES, offset=int(page[1]))
         if len(seen) == 2:
-            file.write_text(line.replace("noon", "nine") * 500)
+            file.write_text(line.replace("noon", "nine") * 400)
         if len(seen) % 3 == 2:
             return called("artifact_delete", f"d{len(seen)}", path=TIDES)
         return called("read_file", f"r{len(seen)}", path=TIDES)

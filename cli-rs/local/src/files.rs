@@ -9,7 +9,7 @@ use jarvis_contracts::TEXTS;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -44,12 +44,13 @@ pub(crate) fn mismatch(op: &str) -> Error {
     )
 }
 pub(crate) fn page_note(revision: &str, offset: usize, more: bool, op: &str) -> String {
-    let end = if more {
-        format!("Truncated. Continue with offset={offset} and this revision.")
-    } else {
-        "Complete.".into()
-    };
-    format!("Local revision {revision} for {}. {end}", cursor(op))
+    if !more {
+        return "Complete.".into();
+    }
+    format!(
+        "Truncated. Continue with offset={offset} and revision={revision} ({}).",
+        cursor(op)
+    )
 }
 
 pub struct Inspection {
@@ -57,8 +58,8 @@ pub struct Inspection {
     /// How far it was read without a gap from its start.
     pub end: usize,
     pub message: u64,
-    /// The parts that were read: the start and end of each, and in which message.
-    pub(crate) pages: Vec<(usize, usize, u64)>,
+    /// The parts that were read: the start and end of each.
+    pub(crate) pages: Vec<(usize, usize)>,
 }
 
 impl Inspection {
@@ -69,19 +70,6 @@ impl Inspection {
             message: 0,
             pages: vec![],
         }
-    }
-    /// Whether the messages before this one read all of a part.
-    fn shows(&self, from: usize, to: usize, message: u64) -> bool {
-        let mut at = from;
-        while at < to {
-            let holds =
-                |page: &&(usize, usize, u64)| page.0 <= at && at < page.1 && page.2 < message;
-            match self.pages.iter().filter(holds).map(|page| page.1).max() {
-                Some(end) => at = end,
-                None => return false,
-            }
-        }
-        true
     }
 }
 
@@ -333,6 +321,61 @@ impl Edit {
     }
 }
 
+/// How much of the rest of a file is in a text that was sent for one passage of it. Only a text that
+/// begins and ends as the file does counts, or a passage that shares lines with the rest would.
+#[derive(PartialEq)]
+enum Repeats {
+    Nothing,
+    Most,
+    All,
+}
+
+fn repeats(prefix: &str, suffix: &str, content: &str) -> Repeats {
+    fn lines(text: &str) -> impl DoubleEndedIterator<Item = &str> {
+        text.lines().map(str::trim_end).filter(|l| !l.is_empty())
+    }
+    let (first, last) = (lines(prefix).next(), lines(suffix).next_back());
+    let told = |line: &&str| line.chars().filter(|c| c.is_alphanumeric()).count() > 2;
+    let rest = || lines(prefix).chain(lines(suffix));
+    if first.is_some_and(|line| lines(content).next() != Some(line))
+        || last.is_some_and(|line| lines(content).next_back() != Some(line))
+        || rest().filter(told).count() < 3
+    {
+        return Repeats::Nothing;
+    }
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in lines(content) {
+        *left.entry(line).or_default() += 1;
+    }
+    let (mut kept, mut all) = (0, 0);
+    for line in rest() {
+        all += 1;
+        if let Some(times) = left.get_mut(line).filter(|times| **times > 0) {
+            *times -= 1;
+            kept += 1;
+        }
+    }
+    if kept == all {
+        Repeats::All
+    } else if kept * 2 > all {
+        Repeats::Most
+    } else {
+        Repeats::Nothing
+    }
+}
+
+/// Whether a new text has none of the words of the old one, which had some.
+fn keeps_nothing(old: &str, new: &str) -> bool {
+    let words = |text: &str| -> HashSet<String> {
+        let text = text.to_lowercase();
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let long = words.filter(|word| word.len() > 2);
+        long.map(str::to_owned).collect()
+    };
+    let old = words(old);
+    !old.is_empty() && old.is_disjoint(&words(new))
+}
+
 impl Local {
     fn edit(
         &mut self,
@@ -368,11 +411,17 @@ impl Local {
         }
         let automatic = !self.editor && (self.mode.automatic() || self.mode == crate::Mode::Auto);
         let mut normalized = normalized(args, &label, automatic, old)?;
-        // Whoever read the file knows it exists, so a whole new text is meant to replace it.
+        // Whoever read the file, or had a command print it whole, knows it exists, so a whole new
+        // text is meant to replace it. An empty file has nothing to lose.
+        let read = self.turn.inspections.get(&label).map(|seen| &seen.revision);
+        let shown = |old: &str| {
+            let old = old.trim();
+            old.is_empty() || self.turn.printed.iter().any(|text| text.contains(old))
+        };
         if automatic
             && normalized["mode"].as_str().unwrap_or("create") == "create"
-            && let (Some((_, now)), Some(seen)) = (&before, self.turn.inspections.get(&label))
-            && seen.revision == now.revision
+            && let (Some((_, now)), Some(old)) = (&before, old)
+            && (read == Some(&now.revision) || shown(old))
         {
             normalized["mode"] = json!("write");
         }
@@ -399,22 +448,22 @@ impl Local {
                         "Only part of this file was read. Read the rest before replacing it, or change one part with mode=edit.",
                     ));
                 }
-                let passage = normalized["find"].as_str().unwrap_or_default();
-                let shown = mode == "edit"
-                    && current_read
-                    && (old.and_then(|s| s.find(passage)))
-                        .is_some_and(|at| seen.shows(at, at + passage.len(), self.turn.message));
-                ready = shown || known && seen.message < self.turn.message;
+                ready = known && seen.message < self.turn.message;
             } else if let Some(rev) = self.turn.entries.get(&label)
                 && Some(rev) != current
             {
                 return Err(Error::stale());
             }
         }
+        // Whoever has a passage right to the letter has seen it, wherever that was.
+        let passage = normalized["find"].as_str().filter(|find| !find.is_empty());
+        ready |= mode == "edit"
+            && passage.is_some_and(|find| old.is_some_and(|s| s.matches(find).count() == 1));
         if before.as_ref().is_some_and(|(_, i)| i.mode & 0o222 == 0) {
             return Err(Error::invalid("File is read-only."));
         }
         let mut restored = None;
+        let mut emptied = false;
         let mut after = match (old, mode) {
             (None, "create" | "write") => content.to_owned(),
             (None, _) => return Err(Error::invalid("Read an existing file first.")),
@@ -505,18 +554,29 @@ impl Local {
                     && (prefix.contains('\n') || find.starts_with('\n')))
                     || (!suffix.trim().is_empty()
                         && (suffix.contains('\n') || find.ends_with('\n')));
-                let suffix = suffix.trim_end();
-                let candidate = content.trim_end();
-                if repeats_lines
-                    && candidate.starts_with(prefix)
-                    && candidate.ends_with(suffix)
-                    && candidate.len() >= prefix.len() + suffix.len()
-                {
+                let (end, blank) = suffix.split_at(suffix.trim_end().len());
+                let whole = content.trim_end();
+                let same = repeats_lines
+                    && whole.starts_with(prefix)
+                    && whole.ends_with(end)
+                    && whole.len() >= prefix.len() + end.len();
+                let repeated = repeats(prefix, suffix, whole);
+                if same || repeated == Repeats::All {
+                    // The whole new file came along with the passage, and nothing around that is lost.
+                    format!("{whole}{blank}")
+                } else if repeated == Repeats::Most {
                     return Err(Error::invalid(
                         const { TEXTS.at("edit").at("repeats_file").words() },
                     ));
+                } else {
+                    // What stands before the passage in its first line, and after it in its last.
+                    let before = prefix.rsplit('\n').next().unwrap_or_default();
+                    let after = suffix.split('\n').next().unwrap_or_default();
+                    let lines = before.trim().is_empty()
+                        && (find.ends_with('\n') || after.trim().is_empty());
+                    emptied = lines && !content.trim().is_empty() && keeps_nothing(find, content);
+                    s.replacen(find, content, 1)
                 }
-                s.replacen(find, content, 1)
             }
             _ => {
                 return Err(Error::invalid(
@@ -540,7 +600,10 @@ impl Local {
             )));
         }
         if before.as_ref().is_some_and(|(bytes, _)| *bytes == stored) {
-            return Err(Error::new("stale", "stale", "Already matches. No change."));
+            return Ok(
+                json!({"ok":true,"path":label,"bytes":stored.len(),"acted":false,"changes":0,
+                "changed":[],"text":format!("{label} holds exactly this already. Nothing changed.")}),
+            );
         }
         if self.one_shot && self.mode == crate::Mode::Ask && replace {
             self.turn.refused.insert(label);
@@ -562,11 +625,7 @@ impl Local {
             return Err(Error::new(
                 "stale",
                 "read_required",
-                if mode == "edit" {
-                    "Read the part of the current file that holds this passage before changing it."
-                } else {
-                    "Read the whole current file before editing."
-                },
+                "Read the whole current file before editing.",
             ));
         }
         let append = mode == "append";
@@ -632,6 +691,8 @@ impl Local {
         let bytes = edit.after.len();
         let note = if append || edit.before.is_none() {
             r#"To continue use the same path, "mode":"append" and only the next content. Omit find and revision."#
+        } else if emptied {
+            const { TEXTS.at("edit").at("nothing_kept").words() }
         } else {
             ""
         };

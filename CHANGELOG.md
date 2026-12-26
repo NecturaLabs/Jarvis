@@ -32,6 +32,40 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   counted as text from outside: the command was refused, and every other one for the rest of the request.
 - An answer after a command that went to the background is no longer doubted. It was sent back twice, so Jarvis did work again, and then
   said that some actions had failed.
+- A typed answer stands as Jarvis wrote it, in the terminal client and in Jarvis Web. A check of its words took true reports for claims
+  that nothing showed, such as "Verified:" before the result of a check that ran. It sent them back twice, which cost steps and made them
+  vague, and then added a note that some actions had failed. Spoken answers are still checked. A typed one is sent back once when it says
+  that something was done and nothing ran at all, or nobody knows how it ended.
+- In the terminal client Jarvis is asked to lint code only in a project that has a linter set up. For a single script it used to fetch lint
+  rules from the internet and try to install a linter, and then wrote its answer a second time.
+- In the terminal client Jarvis can look at the same thing again and run the same command again. A second look at a folder, or a test
+  run once more without a change, was refused as a duplicate. A command that gives the same result over and over still ends the work.
+- Jarvis changes a passage that it knows to the letter without reading the file again, such as one it saw in the output of a command.
+  Writing what a file holds already is no failure any more.
+- Jarvis reads code with its angle brackets as they are. They came as `&lt;` and `&gt;`, which it copied into edits that then failed.
+  Only what could end the quoted text or pass for a part of the chat is still changed.
+- An edit that sends the whole new file along with the passage to change is carried out, where it was refused or put the file into itself.
+  One that leaves nothing of a line says so to Jarvis. It once replaced an entry of a list when it meant to add one, and reported
+  that it had added it.
+- Results in the terminal client carry shorter notes. A long revision number stood under each file, list and search, and under each
+  command that its exit code verifies little and that no file changed. That note once made Jarvis write a file a second time.
+- In the terminal client a command that Jarvis starts in the background shows its first words at once, or that it failed. Waiting for a
+  line, such as that a server listens, ends when the line comes. Jarvis used to wait on for seconds and was then told of the line again.
+- One look at a small project in the terminal client also lists the files in its folders. A search takes a pattern given in the wrong
+  field, where the call was refused.
+- Jarvis no longer saves a wish that you never had. It once noted by itself that the user wants compliments, for every later chat. A
+  note now has to share a word with what you wrote in the chat.
+- In the terminal client Jarvis reads its guides beside its first look at the files, not in a step of their own, makes several edits
+  and the test for them in one step, and may run tests to find a cause. It is shown its task list after eight steps of work, no longer
+  after two, and is not told to doubt a search that finds nothing once it changed a file.
+- Several parts that a spec has settled are built side by side: all their tests, one run, all their code, one run. The guide for tests
+  had Jarvis take them one by one, four steps each.
+- After larger work Jarvis is no longer sent back to audit it before it answers, in the terminal client and in Jarvis Web. In eight
+  recorded cases it found nothing, spent up to seven steps on it, and once took its own fix out of the files and wrote it again.
+- In the terminal client a check such as `cat notes/*.md` or `cd web && npm test` works at the first try. It ran without a shell, so it
+  found no such file or program. A file that a command printed whole can be replaced without reading it again.
+- Jarvis no longer ends a request with what it is about to do. When the model wrote a call as text after a sentence, the call was cut
+  out and the sentence passed for the answer. A search that asks for more than three lines around a match shows three, where it was refused.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

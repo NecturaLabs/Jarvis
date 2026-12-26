@@ -146,7 +146,6 @@ impl Local {
         }
         kept.map_err(|_| Error::uncertain())?;
         mark_as_brought(&path);
-        self.turn.actions += 1;
         Ok(json!({"ok":true,"path":label,"bytes":bytes,"acted":true,"changes":1,"changed":[label]}))
     }
 }

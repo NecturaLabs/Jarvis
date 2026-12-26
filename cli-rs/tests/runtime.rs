@@ -494,15 +494,14 @@ fn editor_limit_still_stops_at_max_steps() {
 }
 
 #[test]
-fn failed_check_cannot_be_reported_as_a_verified_success() {
+fn a_failed_check_shows_beside_the_answer_that_stands() {
     let (_tmp, mut command, socket) = fixture();
-    let claim = json!({"role":"assistant","content":"I verified the interaction."});
+    let claim = "I verified the interaction.";
     let server = serve(
         socket,
         vec![
             call("run_command", json!({"mode":"check","command":"false"})),
-            claim.clone(),
-            claim,
+            json!({"role":"assistant","content":claim}),
         ],
     );
     let result = command
@@ -510,9 +509,11 @@ fn failed_check_cannot_be_reported_as_a_verified_success() {
         .output()
         .unwrap();
     let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_ne!(reply["reply"], "I verified the interaction.");
-    assert_eq!(server.join().unwrap().len(), 3);
-    assert_eq!(reply["tool_outcomes"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["reply"], claim);
+    assert_eq!(server.join().unwrap().len(), 2);
+    let outcomes = reply["tool_outcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0]["exit_code"], 1, "{outcomes:?}");
 }
 
 #[test]
@@ -1574,43 +1575,36 @@ fn oversized_final_call_gets_a_specific_correction_without_executing() {
 }
 
 #[test]
-fn only_started_commands_release_file_reads_and_preserve_other_duplicate_guards() {
-    for started in [false, true] {
-        let (tmp, mut client, socket) = fixture();
-        fs::write(tmp.path().join("project/code"), "intact").unwrap();
-        let read = call("read_file", json!({"path":"code"}));
-        let list = call("list_files", json!({}));
-        let command = if started {
-            json!({"mode":"check","command":"true"})
-        } else {
-            json!({"mode":"check","command":42})
-        };
-        let server = serve(
-            socket,
-            vec![
-                read.clone(),
-                list.clone(),
-                call("run_command", command),
-                read,
-                list,
-                json!({"role":"assistant","content":"No changes requested."}),
-            ],
-        );
-        let output = client
-            .args(["--agent", "--yolo", "-p", "Inspect code and run a check."])
-            .output()
-            .unwrap();
-        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let steps = &data["tool_outcomes"];
-        assert_eq!(steps[2]["started"], started, "{steps}");
-        assert_eq!(
-            steps[3]["outcome"],
-            if started { "ok" } else { "repeated" },
-            "{steps}"
-        );
-        assert_eq!(steps[4]["outcome"], "repeated", "{steps}");
-        assert_eq!(server.join().unwrap().len(), 6);
-    }
+fn a_look_or_a_command_can_be_made_again() {
+    let (tmp, mut client, socket) = fixture();
+    fs::write(tmp.path().join("project/code"), "intact").unwrap();
+    let read = call("read_file", json!({"path":"code"}));
+    let list = call("list_files", json!({}));
+    let command = call("run_command", json!({"mode":"check","command":"true"}));
+    let server = serve(
+        socket,
+        vec![
+            read.clone(),
+            list.clone(),
+            command.clone(),
+            read,
+            list,
+            command,
+            json!({"role":"assistant","content":"No changes requested."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "--yolo", "-p", "Inspect code and run a check."])
+        .output()
+        .unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let steps = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(steps.len(), 6);
+    assert!(
+        steps.iter().all(|step| step["outcome"] == "ok"),
+        "{steps:?}"
+    );
+    assert_eq!(server.join().unwrap().len(), 7);
 }
 
 #[test]
@@ -1806,6 +1800,7 @@ fn a_call_that_is_always_too_long_ends_with_a_plain_error() {
 fn a_linter_is_not_asked_for_when_the_user_rules_out_commands() {
     for (limit, calls, answer) in [("forbidden", 3, "Changed."), ("free", 4, "Not linted.")] {
         let (tmp, mut client, socket) = fixture();
+        fs::write(tmp.path().join("project/ruff.toml"), "").unwrap();
         let peer = serve(
             socket,
             vec![

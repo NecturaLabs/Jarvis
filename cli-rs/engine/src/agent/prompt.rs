@@ -62,10 +62,10 @@ impl<H: Host> Runtime<H> {
             out.push_str(" Give the proposed plan and stop before implementation.");
         }
         if self.mode != "plan" && !self.host.settings().denies("todo_write") {
-            out.push_str("\nUse todo_write for multi-step implementation; skip it for short read-only answers. Keep the list true as you go: as soon as a task is done, mark it completed and the next one in_progress, in the same response as your next call.");
+            out.push_str("\nUse todo_write only for work of several parts that takes many steps, never for a few edits. As soon as a task is done, mark it completed and the next one in_progress, in the same response as your next call.");
         }
         if self.host.access() {
-            out.push_str(&format!("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. {}Start a server, a watcher or anything that takes minutes with background, and go on with other work meanwhile. {} Never sleep or run a command again to wait. Never call something done while it runs. What runs in the background ends when this chat is closed, so nothing from before a resume still runs.", self.host.this_pc(), if self.abilities.wakes {
+            out.push_str(&format!("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. {}Put every call that does not need the result of another in one response, and they run in order: several look-ups, or all edits and then the test that checks them. Start a server, a watcher or anything that takes minutes with background, and go on with other work meanwhile. {} Never sleep to wait, and never call something done while it runs. What runs in the background ends when this chat is closed, so nothing from before a resume still runs.", self.host.this_pc(), if self.abilities.wakes {
                 "You are told when it ends, also after your answer: a new turn begins by itself then. So end your answer when only waiting is left, and say what still runs."
             } else {
                 "Nothing calls you back after your answer, and what runs then ends with it: wait for it with command_output first."
@@ -73,14 +73,14 @@ impl<H: Host> Runtime<H> {
             if !matches!(self.mode.as_str(), "plan" | "read_only") {
                 out.push_str("\nWhere a new project goes: list the open folder first. If it is empty, hidden files aside, build the project directly in it. If it holds anything else, make one new folder named after the project and keep every file of it in there, unless the user names a place or is extending what is already there. Say in the answer which folder it is in.");
             }
-            out.push_str("\nRead only what you need of a file: when you know the part, read those lines; else search for the words first and read around the match. Read a whole file only when it is short or all of it matters, with read_file, not with cat or type. Read the passage before you change it. Replace only a unique exact fragment, preserve input meanings/units, and recheck every requirement against the latest revision. Stop changes after a denial.");
-            out.push_str("\nFor diagnosis, review, explanation or plan alone (no edit or command requested), inspect files only — never call run_command or write_file. For requested checks or implementation, run one-off scripts inline (python -c, sh -c, stdin) instead of creating temporary script files. Work tidily: follow the layout, naming and tools the project already has, put each file where its kind belongs, and add no files, packages or options the request does not need.");
+            out.push_str("\nRead a short file whole, with read_file, not with cat or type. Of a long one read only the part you need: search for the words first and read around the match. Replace only a unique exact fragment and preserve input meanings/units. Stop changes after a denial.");
+            out.push_str("\nFor diagnosis, review, explanation or plan alone, change nothing: run only commands that look or test. Run one-off scripts inline (python -c, sh -c, stdin) instead of creating temporary script files. Work tidily: follow the layout, naming and tools the project already has, put each file where its kind belongs, and add no files, packages or options the request does not need.");
             if !matches!(self.mode.as_str(), "plan" | "read_only") {
                 out.push_str("\nClean up any temporary files and other leftovers of yours before finishing: scratch files, debug output, unused scaffolding and packages, and background processes, except a server the user still needs. Remove only what you know you made here, by exact name, after checking nothing uses it. Leave anything else and mention it: it may be the user's unfinished work, and an ignored file such as .env cannot be restored. Never clean with a wildcard, git clean, git reset --hard or git checkout, and never delete to get past an error. Deleting the user's own files needs their request.");
             }
             if !matches!(self.mode.as_str(), "plan") {
                 out.push_str("\nBuild behavior test first: see a small test fail for the right reason, then write the least code that passes it. A bug starts with a test that reproduces it. Never weaken a test.");
-                out.push_str("\nCode is done only when the project's formatter, linter and type check pass after your last change, with every finding fixed at its cause, and you have reviewed your work against the request. A new project gets its linter before its features.");
+                out.push_str("\nCode is done only when what the project has of tests, formatter, linter and type check passes after your last change, with every finding fixed at its cause, and you have reviewed your work against the request. A new project of several files gets its linter before its features.");
                 out.push_str("\nBefore you call anything interactive done, use it the way its user would: check that each main action does the right thing, also a few seconds later, and test its rules with a short script. A clean build and a page that loads show neither.");
             }
             if self.host.has_scratch() {
@@ -92,20 +92,18 @@ impl<H: Host> Runtime<H> {
             && !self.host.settings().denies("read_guide")
         {
             out.push_str(
-                "\nBefore any other tool or answer on a matching project task, call read_guide ALONE (never alongside list_files or read_file) for ALL matching guides at once, even for a short review, one-line sketch or simple fix, and wait for their text:\n\
-                 - project_repair: diagnose or fix a bug. Skip for docs or a security review alone.\n\
+                "\nWhere a guide matches the work, call read_guide in your first response, for all matching guides at once and beside your first look at the files, also for a short review or a sketch:\n\
+                 - project_repair: a bug whose cause is not plain at first sight, or a slow program.\n\
                  - security_guidance: diagnose, fix, review, design or implement code handling authorization, access control, permissions, login, passwords, tokens, API keys, cookies, secrets, untrusted input, file I/O or network access.\n\
                  - frontend_design: design, sketch, plan or redesign any UI or screen (even for one sentence or no files; give text only when asked for a description).\n\
                  - project_setup: start a new project or app, restructure one or tidy it up, together with the other guides that match. It includes linting.\n\
-                 - testing: build new behavior in code, or write, fix or review tests.\n\
+                 - testing: build something new of several parts, or write, fix or review a test suite.\n\
                  - databases: find, count, compare or change something in a database, or write queries or a schema.\n\
                  - game_design: build, plan, restyle or improve any game, together with frontend_design.\n\
-                 - rendered_ui: audit/test a running UI. linting: lint config or checks in an existing project. documentation: write or review docs.\n\
-                 Bug + security -> request BOTH project_repair and security_guidance together. \
-                 UI + security -> request BOTH frontend_design and security_guidance together. \
-                 If inspecting files reveals security-sensitive code, call read_guide(id=\"security_guidance\") before answering or editing. \
+                 - rendered_ui: audit or test how a page looks and works. linting: set up or mend a linter. documentation: write or review docs.\n\
+                 If inspecting files reveals security-sensitive code, read security_guidance before answering or editing. \
                  Skip guides for ordinary questions, calculations, personal preferences and web lookups. \
-                 Reassess after discovery, steering or lost context; read missing pages before proceeding.",
+                 Reassess after steering or lost context.",
             );
         }
         out.push_str(if self.remembers() {

@@ -160,6 +160,7 @@ fn sent(for_callers: bool, words: &str, answers: Vec<Value>) -> (Vec<Value>, tem
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("AGENTS.md"), "The user is called Robin.").unwrap();
     let note = json!({"action":"save","note":"Robin likes tea"});
+    rt.host.user_words("Remember that Robin likes tea");
     assert_eq!(rt.host.remember(&note, &[])["ok"], true);
     if for_callers {
         serve_callers(&mut rt).unwrap();

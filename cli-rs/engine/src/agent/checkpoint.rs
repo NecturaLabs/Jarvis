@@ -315,6 +315,7 @@ impl<H: Host> Runtime<H> {
         progress.state.read_afresh();
         progress.guard.given = self.given.clone();
         progress.guard.status.clone_from(&self.abilities.status);
+        progress.guard.shown = self.abilities.shown;
         progress.speech.said(since.said);
         if since.waiting.is_some() && progress.running == since.waiting {
             progress.running = None;

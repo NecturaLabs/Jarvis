@@ -155,7 +155,9 @@ def test_a_stand_in_answers_and_the_rest_runs(tmp_path: Path) -> None:
         chat=chat,
         ended=lambda *over: told.append(over),
     )
-    assert "\n\nDone.\n\nNote: Some actions failed" in reply
+    # What failed is told above the answer, so the answer itself stands as it was given.
+    failed = "An edit did not run (invalid). A command failed or stopped. Exit status 3."
+    assert reply == f"**Verification** {failed}\n\nDone."
     assert sorted(asked) == ["about_jarvis", "artifact_list"]
     assert "None in {}." in seen[1]
     assert TEXTS["request"]["no_such_tool"] not in seen[-1]

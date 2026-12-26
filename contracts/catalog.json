@@ -522,7 +522,7 @@
         "type": "function",
         "function": {
           "name": "write_file",
-          "description": "Create, change or replace one text file. Send a new file whole, with mode=create, when it has fewer than about 12000 characters. Continue a longer one with mode=append on the same path and only the next section in content. Read a file you did not write before you change it. For mode=edit set find to a unique exact fragment smaller than the file and content to its replacement. mode=write replaces the whole file and needs a reason when the user reviews changes. Use literal angle brackets in code. Restore with empty content.",
+          "description": "Create, change or replace one text file. Send a new file whole, with mode=create, when it has fewer than about 12000 characters. Continue a longer one with mode=append on the same path and only the next section in content. Read a file you did not write before you change it. For mode=edit set find to a unique exact fragment and content to that fragment as it should become. mode=write replaces the whole file and needs a reason when the user reviews changes. Use literal angle brackets in code. Restore with empty content.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -579,7 +579,7 @@
         "type": "function",
         "function": {
           "name": "run_command",
-          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits. Set background for a server, a watcher, a long build or another program that works for minutes: you get an ID at once and go on. A command that is not over after timeout_s moves to the background by itself.",
+          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits. Set background for a server, a watcher, a long build or another program that works for minutes: you get an ID and its first words, and go on. A command that is not over after timeout_s moves to the background by itself.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -629,7 +629,7 @@
         "type": "function",
         "function": {
           "name": "command_output",
-          "description": "What a background command printed since the last look, and whether it still runs. With wait_s it waits for its end.",
+          "description": "What a background command printed since the last look, and whether it still runs. With wait_s it waits for its end, or for a line you watch for.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -751,7 +751,7 @@
         "type": "function",
         "function": {
           "name": "edit_document",
-          "description": "Save a new local copy. Set, clear (blank), add or remove a PDF text field by name, DOCX table row by label or XLSX cell by Sheet!A1. PDF add needs x,y from bottom left in points. Replace exact unique text in Word or simple PDF. Redact replaces a phrase or Excel cell with [REDACTED].",
+          "description": "Change a PDF, DOCX or XLSX file, never text or code, and save it as a copy. Set, clear (blank), add or remove a PDF text field by name, DOCX table row by label or XLSX cell by Sheet!A1. PDF add needs x,y from bottom left in points. Replace exact unique text in Word or simple PDF. Redact replaces a phrase or Excel cell with [REDACTED].",
           "parameters": {
             "type": "object",
             "properties": {

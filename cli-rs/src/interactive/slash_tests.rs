@@ -2026,12 +2026,10 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// afterwards, and with it every other one.
 #[test]
 fn a_command_that_its_own_notice_quotes_can_be_started_again() -> Result<()> {
-    let serve = calls(
-        "run_command",
-        &json!({"command":"echo SERVED","background":true}),
-    );
+    let script = format!("{} && echo SERVED", waits(1));
+    let serve = calls("run_command", &json!({"command":script,"background":true}));
     let wait = |word: &str| {
-        let script = format!("{} && echo {word}", waits(1));
+        let script = format!("{} && echo {word}", waits(2));
         calls("run_command", &json!({"command":script}))
     };
     let (mut chat, server, news) = scripted(vec![
@@ -2056,7 +2054,7 @@ fn a_command_that_its_own_notice_quotes_can_be_started_again() -> Result<()> {
     }
     let sent = server.join().unwrap();
     let last = sent[4]["messages"].to_string();
-    assert!(last.contains("Command: echo SERVED"), "{last}");
+    assert!(last.contains("&& echo SERVED\\nAll it printed"), "{last}");
     for request in [&sent[5], &sent[7]] {
         let told = request["messages"].as_array().unwrap().iter().rev();
         let told = told.clone().find(|row| row["role"] == "tool").unwrap();
@@ -2123,9 +2121,9 @@ fn the_end_of_a_background_command_begins_a_turn_of_its_own() -> Result<()> {
 fn what_ends_during_an_answer_is_told_at_its_next_step() -> Result<()> {
     let first = calls(
         "run_command",
-        &json!({"command":"echo EARLY","background":true}),
+        &json!({"command":waits(1),"background":true}),
     );
-    let second = calls("run_command", &json!({"command":waits(2)}));
+    let second = calls("run_command", &json!({"command":waits(3)}));
     let (mut chat, server, news) =
         scripted(vec![first, second, json!({"content":"Both are over."})])?;
     chat.ui
@@ -2377,8 +2375,6 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
             json!({"role":"assistant","content":"Writing the page.","tool_calls":call("a", json!({"path":"page","mode":"create","content":long}))}),
             json!({"role":"assistant","content":"I tested it. <think>private</think>","tool_calls":call("b", json!({"content":"x"}))}),
             json!({"role":"assistant","content":claim}),
-            json!({"role":"assistant","content":claim}),
-            json!({"role":"assistant","content":claim}),
         ],
     );
     chat.events.try_iter().for_each(drop);
@@ -2401,12 +2397,9 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
     assert_eq!(steps[1]["outcome"], "failed");
     assert_eq!(steps[1]["summary"], "Error: Not run: path is missing.");
     assert!(requests[2].to_string().contains("path is missing"));
-    // The model sees the answer it has to correct, once.
-    let last = requests[4]["messages"].to_string();
-    assert_eq!(last.matches(claim).count(), 1, "{last}");
     let answer = events.iter().find(|e| e["type"] == "answer").unwrap();
-    assert!(field(answer, "text").starts_with(claim), "{answer}");
-    assert!(field(answer, "text").contains("Note: I couldn't confirm"));
+    // Two steps of it stand above, and the second one shows that it failed.
+    assert_eq!(field(answer, "text"), claim);
     assert_eq!(answer["blocked"], 0);
     let saved = chat.rt.host.session.conv.turns().last().unwrap().clone();
     assert!(!saved["work"].to_string().contains(claim), "{saved}");

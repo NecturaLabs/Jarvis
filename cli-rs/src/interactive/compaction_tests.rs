@@ -746,13 +746,10 @@ fn an_outdated_task_list_is_named_in_a_message_of_its_own() -> Result<()> {
         {"content":"Write the parts","status":"completed"},
         {"content":"Check them","status":"completed"},
     ]});
-    let steps = vec![
-        call(1, "todo_write", plan),
-        write(2),
-        write(3),
-        call(4, "todo_write", done),
-        json!({"role":"assistant","content":"Both parts are there."}),
-    ];
+    let mut steps = vec![call(1, "todo_write", plan)];
+    steps.extend((2..10).map(write));
+    steps.push(call(10, "todo_write", done));
+    steps.push(json!({"role":"assistant","content":"All parts are there."}));
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
     chat.rt.host.session.conv.meta["title"] = json!("Fixture");

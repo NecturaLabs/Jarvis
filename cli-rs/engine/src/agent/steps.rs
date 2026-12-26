@@ -103,6 +103,14 @@ impl Answered {
 fn tries_for(speaks: bool) -> u8 {
     if speaks { 1 } else { 2 }
 }
+/// The same for what it claims. Whoever sees the steps can tell.
+fn claim_tries(abilities: &Abilities) -> u8 {
+    tries_for(abilities.speaks || abilities.shown)
+}
+
+/// What the model reads after a call that it wrote as text. Its words alone would end the request
+/// with what was still to be done.
+const UNMADE: &str = "A call in it was written as text, so it did not run. Make it as a tool call now. An example of one belongs in code marks.";
 
 /// What the model reads after a call that the length limit cut.
 fn cut_call(own: Option<&str>) -> String {
@@ -726,6 +734,21 @@ impl<H: Host> Runtime<H> {
             if let Some(at) = rejected.take() {
                 messages.truncate(at);
             }
+            // What a voice said has been heard, so there it stands.
+            if !speaks
+                && claims::has_unmade_call(&text)
+                && *corrections < claim_tries(&self.abilities)
+                && !last_step
+                && !state.over
+            {
+                *corrections += 1;
+                *rejected = Some(messages.len());
+                let [said, note] = second_try(&claims::spoken(&text), UNMADE);
+                messages.extend((said["content"] != "").then_some(said));
+                messages.push(note);
+                self.sent_back("claim");
+                return Ok(None);
+            }
             match guard.review(&draft) {
                 Ok(words) => {
                     return Ok(Some(Answered {
@@ -735,7 +758,7 @@ impl<H: Host> Runtime<H> {
                         quiet: false,
                     }));
                 }
-                Err(correction) if *corrections < tries_for(speaks) && !last_step => {
+                Err(correction) if *corrections < claim_tries(&self.abilities) && !last_step => {
                     *corrections += 1;
                     *rejected = Some(messages.len());
                     messages.extend(second_try(&draft, &correction));
@@ -1124,7 +1147,7 @@ impl<H: Host> Runtime<H> {
             }
             // Counted as made even if its result is unknown, so the same action is refused.
             let fresh = (kept.is_some() || allowed && !vetoed)
-                && (state.new_call(name, &args) || kept.is_some());
+                && (state.new_call(name, &args) || kept.is_some() || self.host.repeats(name));
             let timeout = self.host.settings().command_seconds.clamp(1, 3600);
             let shell_timeout = Duration::from_secs(timeout as u64);
             let left = self.deadline(limits);
@@ -1221,7 +1244,7 @@ impl<H: Host> Runtime<H> {
                             return Ok(Some(Answered::new(answer, messages.len() - 1)));
                         }
                         Err(correction)
-                            if *corrections < tries_for(self.abilities.speaks) && !last_step =>
+                            if *corrections < claim_tries(&self.abilities) && !last_step =>
                         {
                             *corrections += 1;
                             messages.pop();
@@ -1343,7 +1366,10 @@ impl<H: Host> Runtime<H> {
                 }
             }
             state.note_lint(kind, &args, &result);
-            state.unlinted &= self.abilities.lints;
+            if state.unlinted && kind == "write_file" {
+                let path = args["path"].as_str().unwrap_or_default();
+                state.unlinted = self.abilities.lints && self.host.has_linter(path);
+            }
             let ok = result["ok"] == true;
             if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());

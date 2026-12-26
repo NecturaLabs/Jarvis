@@ -330,18 +330,19 @@ fn the_tests_of_a_defined_command_count() {
 }
 
 #[test]
-fn code_is_sent_to_a_linter_only_where_the_ability_says_so() {
-    for lints in [true, false] {
+fn code_is_sent_to_a_linter_only_where_the_project_has_one() {
+    for (able, has) in [(true, true), (true, false), (false, true)] {
         let write = json!({"path":"price.py","mode":"create","content":"total = 3\n"});
         let written = calls(&[("write_file", write)]);
         let (mut rt, world) = chat(vec![written, say("Saved."), say("Saved, not linted.")]);
         define(&mut rt, "write_file", "file");
-        rt.abilities.lints = lints;
+        rt.abilities.lints = able;
+        world.no_linter.store(!has, Ordering::Release);
         ask(&mut rt);
         let asked = json!(world.asked.borrow().last()).to_string();
         assert_eq!(
             asked.contains("no linter has passed on it"),
-            lints,
+            able && has,
             "{asked}"
         );
     }
@@ -389,4 +390,26 @@ fn the_next_request_knows_which_search_was_stopped() {
     let asked = json!(world.asked.borrow().last()).to_string();
     assert!(asked.contains("*atlas*"), "{asked}");
     assert!(asked.contains(notes::NO_RESULT), "{asked}");
+}
+
+#[test]
+fn a_command_may_run_again_until_it_gives_the_same_over_and_over() {
+    let run = || calls(&[("run_command", json!({"command":"make test"}))]);
+    let write = || calls(&[("write_file", json!({"path":"a","content":"b"}))]);
+    let end = || say("It still fails.");
+    let six = || (0..6).map(|_| run()).chain([end()]).collect::<Vec<_>>();
+    let mended = [run(), run(), run(), write()];
+    // The fourth is the first that counts as going nowhere, and three in a row end the work.
+    for (script, ran) in [(six(), 6), ([mended.to_vec(), six()].concat(), 10)] {
+        let (mut rt, world) = chat(script);
+        world.repeats.store(true, Ordering::Release);
+        rt.host.runs = Box::new(|_, tool, _| {
+            let ok = tool == "write_file";
+            json!({"ok":ok,"started":true,"text":"One failed.","exit_code":1})
+        });
+        ask(&mut rt);
+        assert_eq!(world.ran.borrow().len(), ran);
+        let asked = json!(world.asked.borrow().last()).to_string();
+        assert!(asked.contains("supplied no new evidence"), "{asked}");
+    }
 }

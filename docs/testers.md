@@ -217,13 +217,12 @@ the CLI prompts it to continue once. If Jarvis answers again without using a too
 the CLI shows that answer. After another tool call, the CLI can prompt Jarvis
 again. A new successful tool call, apart from a plan update, resets the
 five-reminder limit. Reminders grant no extra access and do not retry
-blocked commands. When Jarvis changes files or runs commands three times without
+blocked commands. When Jarvis changes files or runs commands eight times without
 updating its list, the CLI shows it the list again.
 
-Before a final answer appears, the CLI compares its claims with what ran. A
-passing test run, build or browser check supports saying so until a file changes.
-Jarvis gets two chances to correct an answer. After that you see its own words with a note
-on what could not be confirmed.
+A final answer appears as Jarvis wrote it. The steps above it show what ran and how it ended. Only an
+answer that tells of something done when nothing ran, or when nobody knows how it ended, goes back to
+Jarvis, once.
 
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,

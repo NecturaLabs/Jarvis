@@ -1,8 +1,9 @@
-//! The task list, the linter and the last look over the work, before an answer is final.
+//! The task list and the linter, before an answer is final.
 use super::*;
 
-/// Steps of work in a row before the model is shown its unchanged task list.
-pub(super) const STALE_LIST: usize = 2;
+/// Steps of work in a row before the model is shown its unchanged task list. Shown sooner, the list
+/// took a step of its own after every other change.
+pub(super) const STALE_LIST: usize = 8;
 
 impl Turn {
     /// Follow whether the code written so far has been through a linter.
@@ -22,7 +23,6 @@ impl Turn {
                 if CODE.is_match(path) {
                     self.unlinted = true;
                     self.lint_moved = true;
-                    self.code_files.insert(path.to_owned());
                 }
             }
             "run_command" => {
@@ -54,8 +54,9 @@ impl Turn {
     ) -> Option<String> {
         if name == "todo_write" {
             self.since_list = 0;
-        } else if matches!(name, "write_file" | "run_command") || last && self.since_list > 0 {
-            // Reading after a change is often the start of the next task.
+        } else if last && (self.since_list > 0 || matches!(name, "write_file" | "run_command")) {
+            // Calls made side by side are one step. Reading after a change is often the start of the
+            // next task.
             self.since_list += 1;
         }
         if !last || self.since_list < STALE_LIST {
@@ -154,17 +155,8 @@ impl Turn {
             return false;
         }
         let tasks = self.tasks_due();
-        // Open tasks come first. Checking half-finished work would only have to be repeated.
-        let work = !tasks;
         let lint = self.lint_due();
-        let large = self.code_files.len() >= 3
-            || !self.code_files.is_empty()
-                && self
-                    .plan_entries
-                    .as_ref()
-                    .is_some_and(|rows| rows.len() > 1);
-        let review = work && large && !self.reviewed;
-        if !tasks && !lint && !review {
+        if !tasks && !lint {
             return false;
         }
         let mut due = Vec::new();
@@ -185,10 +177,6 @@ impl Turn {
             Some(uid) => json!({"role":"tool","tool_call_id":uid,"content":ANSWER_RECORDED}),
             None => json!({"role":"assistant","content":text}),
         });
-        if review {
-            self.reviewed = true;
-            due.push(notes::REVIEW.to_owned());
-        }
         messages.push(json!({"role":"user","content":due.join("\n\n")}));
         true
     }
