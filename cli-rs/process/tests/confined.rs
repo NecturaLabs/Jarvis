@@ -227,12 +227,15 @@ fn a_program_a_command_left_running_is_gone_with_it() {
     let mut engine = place.start();
     let left = format!(
         "(setsid sh -c 'while true; do date +%N > beat; {}; sleep 0.02; done' > found 2>&1 &) ; \
-         until [ -s beat ]; do sleep 0.01; done; echo left",
+         until [ -s beat ]; do sleep 0.01; done; echo left > done",
         SEARCH.replace('\'', r"'\''")
     );
     let began = Instant::now();
     let said = engine.run(&left);
-    assert!(said.contains("left"), "{said}");
+    assert!(said.contains("exit 0"), "{said}");
+    // Not from its output: the program it left writes into that as well, over what was there.
+    let done = std::fs::read_to_string(place.at("project/done")).unwrap();
+    assert_eq!(done, "left\n");
     assert!(began.elapsed() < Duration::from_secs(5), "it waited for it");
     let beat = || std::fs::read_to_string(place.at("project/beat")).unwrap();
     let last = beat();
