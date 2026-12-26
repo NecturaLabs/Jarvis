@@ -146,7 +146,7 @@ def test_every_group_member_is_an_operation_somewhere(
             coding=coding,
         ).names()
     }
-    known.update({"site_manage", "workspace_download"})  # the web chat's own
+    known.update({"site_list", "site_change", "workspace_download"})  # the web chat's own
     named = {name for group in (CORE, *GROUPS) for name in group.tools}
 
     assert named == known

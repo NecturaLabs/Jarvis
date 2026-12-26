@@ -86,7 +86,7 @@ impl Place {
     fn start(&self) -> Engine {
         let mut process = self.command().spawn().unwrap();
         let lines = BufReader::new(process.stdout.take().unwrap());
-        let mut engine = Engine { process, lines };
+        let mut engine = Engine::of(process, lines);
         engine.say(json!({"type":"hello","versions":[2]}));
         engine.next("hello");
         engine.say(start(false));
@@ -96,7 +96,7 @@ impl Place {
     fn waiting(&self) -> Engine {
         let mut process = self.command().spawn().unwrap();
         let lines = BufReader::new(process.stdout.take().unwrap());
-        let mut engine = Engine { process, lines };
+        let mut engine = Engine::of(process, lines);
         engine.say(json!({"type":"hello","versions":[2]}));
         engine.next("hello");
         engine
@@ -105,7 +105,7 @@ impl Place {
     fn start_checked(&self) -> Engine {
         let mut process = self.command().spawn().unwrap();
         let lines = BufReader::new(process.stdout.take().unwrap());
-        let mut engine = Engine { process, lines };
+        let mut engine = Engine::of(process, lines);
         engine.say(json!({"type":"hello","versions":[2]}));
         engine.say(start(true));
         engine
@@ -122,8 +122,17 @@ fn start(checks: bool) -> Value {
 struct Engine {
     process: Child,
     lines: BufReader<ChildStdout>,
+    /// What it last told of its running commands while something else was waited for.
+    tasks: Option<Value>,
 }
 impl Engine {
+    fn of(process: Child, lines: BufReader<ChildStdout>) -> Self {
+        Self {
+            process,
+            lines,
+            tasks: None,
+        }
+    }
     fn say(&mut self, message: Value) {
         writeln!(self.process.stdin.as_mut().unwrap(), "{message}").unwrap();
     }
@@ -145,6 +154,9 @@ impl Engine {
             assert_ne!(message["type"], "error", "{message}");
             if message["type"] == kind {
                 return message;
+            }
+            if message["type"] == "tasks" {
+                self.tasks = Some(message);
             }
         }
     }
@@ -526,7 +538,7 @@ fn a_command_goes_on_after_its_request_and_begins_the_next_one() {
     let place = Place::new();
     let mut process = place.command().spawn().unwrap();
     let lines = BufReader::new(process.stdout.take().unwrap());
-    let mut engine = Engine { process, lines };
+    let mut engine = Engine::of(process, lines);
     engine.say(json!({"type":"hello","versions":[2]}));
     engine.say(keeping(1, json!({})));
     let waits = "echo begun; until [ -e go ]; do sleep 0.05; done; echo over; exit 3";
@@ -537,9 +549,10 @@ fn a_command_goes_on_after_its_request_and_begins_the_next_one() {
     assert!(said.contains("You are told when it ends"), "{said}");
     assert_eq!(finish["tasks"][0]["id"], "b1", "{finish}");
     assert_eq!(finish["outcome"], "completed");
-    // Between the requests it is told what the command printed last.
+    // It is told what the command printed last, during the request or after it.
     let shown = loop {
-        let told = engine.next("tasks");
+        let told = engine.tasks.take();
+        let told = told.unwrap_or_else(|| engine.next("tasks"));
         if told["tasks"][0]["line"] == "begun" {
             break told;
         }
