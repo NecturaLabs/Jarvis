@@ -534,7 +534,7 @@ jobs:
       contents: read
     timeout-minutes: 30
     strategy:
-      fail-fast: false # what is wrong in another group is told in the same run
+      fail-fast: false # as with the steps below, what is wrong elsewhere is told in the same run
       matrix:
         group: [server, jarvisctl, agent, web, computer, records]
     env:
@@ -567,7 +567,7 @@ jobs:
           sudo mv /usr/share/dotnet /usr/share/dotnet-of-the-runner
 
       - name: The web server's tests
-        if: matrix.group == 'server'
+        if: ${{ !cancelled() && matrix.group == 'server' }}
         env:
           JARVIS_APART_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/apart
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
@@ -584,7 +584,7 @@ jobs:
           uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 "${served[@]}"
 
       - name: How the web server starts
-        if: matrix.group == 'server'
+        if: ${{ !cancelled() && matrix.group == 'server' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
@@ -593,7 +593,7 @@ jobs:
         run: uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's tests, with the program at work
-        if: matrix.group == 'jarvisctl'
+        if: ${{ !cancelled() && matrix.group == 'jarvisctl' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
@@ -607,7 +607,7 @@ jobs:
           uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_ctl_*.py tests/test_voice_agent.py
 
       - name: The plugins' tests, with the program at work
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_PLUGINS_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/plugins
@@ -617,13 +617,13 @@ jobs:
           uv run --no-sync pytest -q -m "not local" tests/test_plugins.py tests/test_pluginsync_git.py
 
       - name: The artifact tools' tests
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
 
       - name: The web tools' tests, with the program at the network
-        if: matrix.group == 'web'
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -638,7 +638,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_web_answers_program.py
 
       - name: Spotify's tests, with the program at work
-        if: matrix.group == 'web'
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -649,7 +649,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_spotify_program.py
 
       - name: The video tools' tests, with the program at work
-        if: matrix.group == 'web'
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -659,7 +659,7 @@ jobs:
             tests/test_media_download.py tests/test_media_watch.py tests/test_webchat_videos.py
 
       - name: The file tools' tests, with the program at work
-        if: matrix.group == 'computer'
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/target/release/jarvis-tools
@@ -671,16 +671,16 @@ jobs:
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
 
       - name: The reminders' tests, with the program at work
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -m "not local" tests/test_schedule*.py tests/test_voice.py
+          uv run --no-sync python tools/run_tests.py --workers 4 tests/test_schedule*.py tests/test_voice.py
 
       - name: The shell commands' tests, with the program at work
-        if: matrix.group == 'computer'
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -689,7 +689,7 @@ jobs:
           uv run --no-sync pytest -q -m "not local" tests/test_pc_shell.py tests/test_pc_coding_shell.py
 
       - name: The desktop tools' tests, with the program at work
-        if: matrix.group == 'computer'
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -699,7 +699,7 @@ jobs:
             tests/test_pc_screenshot.py tests/test_pc_apps.py
 
       - name: The process tools' tests, with the program at work
-        if: matrix.group == 'computer'
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -710,7 +710,7 @@ jobs:
             tests/test_rustprocesses.py tests/test_rustwatch.py
 
       - name: The document tools' tests, with the program at work
-        if: matrix.group == 'computer'
+        if: ${{ !cancelled() && matrix.group == 'computer' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -720,7 +720,7 @@ jobs:
             tests/test_document_cases.py
 
       - name: The tests of the agent, on the Rust agent of the voice
-        if: matrix.group == 'agent'
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_AGENT_STAND: ${{ github.workspace }}/host-rs/target/release/examples/stand
           JARVIS_NEEDS_SANDBOX: "1" # without the agent's program they fail instead of being skipped
@@ -733,7 +733,7 @@ jobs:
           uv run --no-sync python tools/run_tests.py --workers 4 "${driven[@]}"
 
       - name: The guides' tests, with the program at work
-        if: matrix.group == 'agent'
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -744,7 +744,7 @@ jobs:
             tests/test_app.py tests/test_router.py tests/test_router_bench.py tests/test_prompt_size.py
 
       - name: The switches of mode and profile, with the program at work
-        if: matrix.group == 'agent'
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_SERVED_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/served
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -757,7 +757,7 @@ jobs:
             tests/test_remote.py
 
       - name: What Jarvis says of itself, with the program at work
-        if: matrix.group == 'agent'
+        if: ${{ !cancelled() && matrix.group == 'agent' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -767,7 +767,7 @@ jobs:
             tests/test_remote_hardening.py tests/test_app.py
 
       - name: Long-term memory, with the program at work
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -781,7 +781,7 @@ jobs:
             tests/test_agent_recall.py tests/test_sandbox_transcripts.py tests/test_cold_sessions.py
 
       - name: The notes, with the program at work
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -792,7 +792,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_notes_program.py
 
       - name: The style and the user's details, with the program at work
-        if: matrix.group == 'web'
+        if: ${{ !cancelled() && matrix.group == 'web' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -803,7 +803,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_persona_program.py
 
       - name: The search of earlier sessions, with the program at work
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -815,7 +815,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_session_search_program.py
 
       - name: The calculator, with the program at work
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
@@ -824,7 +824,7 @@ jobs:
           uv run --no-sync pytest -q tests/test_rustcalc.py
 
       - name: The log files of both languages, written at once and compared
-        if: matrix.group == 'records'
+        if: ${{ !cancelled() && matrix.group == 'records' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_LOG_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/written
@@ -846,7 +846,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [process, requests, turns, server]
+        part: [process, requests, turns, coding, server]
     defaults:
       run:
         shell: bash
@@ -907,17 +907,17 @@ jobs:
               tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
             ;;
           requests)
-            uv run --no-sync pytest -q --durations=5 tests/test_webchat_engine.py tests/test_webchat_both.py \
-              tests/test_webchat_turn_program.py tests/test_web_turn.py
+            uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_webchat_engine.py \
+              tests/test_webchat_both.py tests/test_webchat_turn_program.py tests/test_web_turn.py
             ;;
           turns)
-            uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
-            coding=$!
-            uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
+            uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 \
+              tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
               tests/test_webchat_turn_download.py tests/test_webchat_front_turn.py \
               tests/test_webchat_engine_server.py
-            wait "$coding" || { cat coding.txt; exit 1; }
-            tail -n 1 coding.txt
+            ;;
+          coding)
+            uv run --no-sync python tools/run_tests.py --workers 4 --durations=5 tests/test_webchat_auto_coding.py
             ;;
           server)
             uv run --no-sync pytest -q --durations=5 tests/test_webchat.py tests/test_webchat_steering.py \

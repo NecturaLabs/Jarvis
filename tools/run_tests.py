@@ -56,7 +56,7 @@ HEAVY_WEIGHTS = {
     "tests/test_install_programs.py": 125,
 }
 # Files that take longer than a shard should: their tests are shared among so many pieces.
-PIECES = {"tests/test_install_programs.py": 8}
+PIECES = {"tests/test_install_programs.py": 8, "tests/test_webchat_auto_coding.py": 4}
 
 
 @dataclass(frozen=True, slots=True, order=True)
