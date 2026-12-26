@@ -11,6 +11,8 @@ pub struct World {
     pub edit_denied: AtomicBool,
     pub commands_blocked: AtomicBool,
     pub no_documents: AtomicBool,
+    pub no_linter: AtomicBool,
+    pub repeats: AtomicBool,
     pub cancel: AtomicBool,
     /// Every request for the model, and every tool call that reached the program.
     pub asked: RefCell<Vec<Value>>,
@@ -204,6 +206,9 @@ impl Workspace for Fake {
     fn commands_blocked(&self) -> bool {
         is(&self.world.commands_blocked)
     }
+    fn repeats(&self, _name: &str) -> bool {
+        is(&self.world.repeats)
+    }
     fn unrestricted(&self, _name: &str) -> bool {
         false
     }
@@ -216,6 +221,9 @@ impl Workspace for Fake {
     fn document_allowed(&self, args: &Value, outside: &[String]) -> bool {
         let output = args["output"].as_str().unwrap_or_default();
         !is(&self.world.no_documents) && !self.named_outside(output, outside)
+    }
+    fn has_linter(&self, _path: &str) -> bool {
+        !is(&self.world.no_linter)
     }
     fn starts_project(&self, _path: &str) -> bool {
         false

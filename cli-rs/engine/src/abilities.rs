@@ -44,6 +44,9 @@ pub struct Abilities {
     /// Tell each step whole: a call with its arguments, its result, the thinking before an answer, a
     /// summary with its sizes and how full the window is.
     pub steps: bool,
+    /// Whoever reads the answer sees what ran before it and how that ended, so the claims of an answer
+    /// are not checked against it.
+    pub shown: bool,
     /// Show the answer while it is written. Each part replaces what was shown from a position on.
     pub drafts: bool,
     /// Say the answer sentence by sentence while it is written, and nothing twice.

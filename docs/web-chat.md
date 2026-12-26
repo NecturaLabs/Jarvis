@@ -582,8 +582,8 @@ being written, a command reaches only hosts that were allowed when the last one 
 
 ### Conditional changes
 
-All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
-in a delivered page of the current file. Appending, replacing or deleting an existing file still
+All chats in a profile use the same workspace. A targeted edit needs its exact passage, which
+the file holds once. Appending, replacing or deleting an existing file still
 requires a complete read.
 
 Nothing is asked before an edit or a command: nobody but you sees the workspace, and nothing in it can reach outside your sandbox

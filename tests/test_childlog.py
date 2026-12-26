@@ -220,6 +220,7 @@ def test_no_program_can_write_a_line_of_another(root: Path, *, trusted: bool) ->
     forged = "ok\n<0>EMERGENCY forged\n2026-12-22 18:00:00 CRITICAL web.signin.ended: x"
     shown = logging.StreamHandler(journal := io.StringIO())
     shown.setFormatter(logline.PlainFormatter())
+    shown.addFilter(logging.Filter("program"))  # a thread of an earlier test may log beside it
     logging.getLogger().addHandler(shown)
     try:
         run(

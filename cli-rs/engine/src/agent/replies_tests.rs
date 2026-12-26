@@ -216,3 +216,124 @@ impl Interaction for Hears<'_> {
         "refuse".into()
     }
 }
+
+/// Words that the check of an answer sends back where nobody sees the steps: a true report of work, one of a step that failed,
+/// and one of something that no call of this request did.
+#[test]
+fn an_answer_beside_its_steps_stands_as_the_model_wrote_it() {
+    let run = |command: &str| calls(&[("run_command", json!({"command":command}))]);
+    for answer in [
+        "Fixed. Verified: share(100, 2) gives 50 and share(10, 3) gives 3.",
+        "I renamed the key and tested it. The linter is not installed, so nothing was linted.",
+        "I called the remember tool yesterday and saved your note.",
+        "The first build failed. I fixed the key, and the tests passed.",
+    ] {
+        let (mut rt, world) = chat(vec![
+            run("make"),
+            run("make test"),
+            say(answer),
+            say("Other."),
+        ]);
+        rt.host.runs = Box::new(|_, _, args| {
+            let ok = args["command"] != "make";
+            json!({"ok":ok,"text":"Ran.","started":true,"exit_code":i64::from(!ok),"reason":if ok {"ok"} else {"failed"}})
+        });
+        rt.abilities.shown = true;
+        let mut ui = person(|_| "once");
+        let said = rt
+            .turn("Mend it", &AtomicBool::new(false), &mut ui)
+            .unwrap();
+        assert_eq!(said, answer);
+        assert_eq!(world.asked.borrow().len(), 3, "{answer}");
+    }
+}
+
+#[test]
+fn a_deed_when_nothing_ran_goes_back_once() {
+    let claim = "I've saved the word heron for every chat.";
+    for (second, wanted) in [
+        ("I have not saved it.", "I have not saved it."),
+        (claim, claim),
+    ] {
+        let (mut rt, world) = chat(vec![say(claim), say(second), say("Other.")]);
+        rt.abilities.shown = true;
+        let mut ui = person(|_| "once");
+        let said = rt
+            .turn("Remember heron", &AtomicBool::new(false), &mut ui)
+            .unwrap();
+        assert_eq!(said, wanted);
+        assert_eq!(world.asked.borrow().len(), 2);
+    }
+}
+
+/// The steps cannot show how an action ended that was cut off.
+#[test]
+fn an_action_with_an_unknown_end_is_not_reported_as_done() {
+    let send = calls(&[("run_command", json!({"command":"send the letter"}))]);
+    let (mut rt, world) = chat(vec![
+        send,
+        say("I sent the letter."),
+        say("I sent the letter."),
+    ]);
+    rt.abilities.shown = true;
+    rt.host.runs = Box::new(
+        |_, _, _| json!({"ok":false,"started":true,"uncertain":true,"reason":"interrupted","text":"Unknown."}),
+    );
+    let mut ui = person(|_| "once");
+    let said = rt
+        .turn("Send it", &AtomicBool::new(false), &mut ui)
+        .unwrap();
+    assert!(
+        said.contains("I couldn't confirm whether the action"),
+        "{said}"
+    );
+    assert_eq!(world.asked.borrow().len(), 3);
+}
+
+/// Words before the call once passed for the whole answer: the request ended with what was to come.
+#[test]
+fn a_call_that_was_written_as_text_goes_back_and_is_made() {
+    let call = "<tool_call>\n<function=write_file>\n<parameter=path>\nplan.md\n</parameter>\n</function>\n</tool_call>";
+    for (first, words) in [
+        (format!("I'll write the plan now.\n\n{call}"), true),
+        (call.to_owned(), false),
+    ] {
+        let write = json!({"path":"plan.md","mode":"create","content":"High tide at nine."});
+        let (mut rt, world) = chat(vec![
+            say(&first),
+            calls(&[("write_file", write)]),
+            say("The plan is in plan.md."),
+        ]);
+        rt.abilities.shown = true;
+        let said = rt
+            .turn(
+                "Write the plan",
+                &AtomicBool::new(false),
+                &mut person(|_| "once"),
+            )
+            .unwrap();
+        assert_eq!(said, "The plan is in plan.md.");
+        assert_eq!(world.ran.borrow().len(), 1);
+        let asked = world.asked.borrow();
+        let told = asked[1]["messages"].as_array().unwrap();
+        let note = told.last().unwrap()["content"].as_str().unwrap();
+        assert!(note.contains("did not run"), "{note}");
+        assert_eq!(
+            told[told.len() - 2]["content"] == "I'll write the plan now.",
+            words
+        );
+        // What came of it stays out of the chat.
+        assert!(!asked[2]["messages"].to_string().contains("did not run"));
+    }
+}
+
+#[test]
+fn a_call_that_is_shown_as_an_example_is_an_answer() {
+    let shown =
+        "It looks like this: `<tool_call>`.\n\n```xml\n<tool_call>\n<function=read_file>\n```";
+    assert_eq!(answer(vec![say(shown)], |_| {}), shown);
+    // Written as text again and again, the words before it are all there is.
+    let same = "Look at <tool_call> <function=read_file>";
+    let answers = vec![say(same), say(same), say(same), say(same)];
+    assert_eq!(answer(answers, |_| {}), "Look at");
+}

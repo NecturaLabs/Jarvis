@@ -1,4 +1,5 @@
-//! Check answer text against the tools that actually ran in this turn.
+//! Cleans the words of an answer and checks them against the tools that ran in this turn. One that is
+//! shown beside its steps is the model's own word, unless nothing ran at all or an end is unknown.
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +22,7 @@ mod spoken;
 mod tests;
 
 use deeds::claimed_deeds;
+pub(crate) use spoken::has_unmade_call;
 pub use spoken::spoken;
 use spoken::visible;
 
@@ -57,9 +59,13 @@ pub struct Guard {
     /// Answers are in another language, and say this of an action that did not go through.
     #[serde(skip)]
     pub status: Option<crate::Status>,
+    /// The steps are shown above the answer, so what it says of them is not doubted.
+    #[serde(skip)]
+    pub shown: bool,
 }
 
 const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
+const NOTHING_RAN: &str = "No action has run in this request. If the user asked for one, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done.";
 const SITE: &str = "Lead with the checked URL and say when the server stops. Briefly state any real failure or unchecked behavior. Avoid broad testing claims.";
 
 impl Guard {
@@ -246,6 +252,9 @@ impl Guard {
             return line.clone();
         }
         let words = visible(reply, false);
+        if self.shown && !self.uncertain && !words.is_empty() {
+            return self.with_site(words);
+        }
         let prose = code().replace_all(&words, "`code`");
         if words.is_empty()
             || !self.worked && !self.recap(&prose)
@@ -357,7 +366,7 @@ impl Guard {
         }
         let mut words = visible(draft, true);
         // Never stream the first half of an unsupported report after a refusal.
-        if self.uncertain || !self.missed.is_empty() {
+        if self.uncertain || !self.shown && !self.missed.is_empty() {
             let end = pattern!(r"[.!?](?:\s|$)|\n")
                 .find_iter(&words)
                 .last()?
@@ -432,6 +441,15 @@ impl Guard {
             );
         }
         let prose = code().replace_all(words, "`code`");
+        if self.shown && !self.uncertain {
+            let report = report_of(&prose);
+            let idle = !self.worked && self.missed.is_empty();
+            return if idle && claimed_deeds(&report, false) > 0 && !self.recap(&report) {
+                Err(NOTHING_RAN.into())
+            } else {
+                Ok(())
+            };
+        }
         if let Some(bad) = invalid_citation(&prose, self.sources) {
             return Err(if self.sources == 0 {
                 format!(
@@ -477,7 +495,7 @@ impl Guard {
             return Err(if self.wins == 0 && self.worked {
                 "The tools you called in this request only look things up, so nothing has changed. If the user asked for an action, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done."
             } else if self.wins == 0 {
-                "No action has run in this request. If the user asked for one, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done."
+                NOTHING_RAN
             } else {
                 "The successful actions do not support that report. State only what the tool results show, including anything left undone."
             }

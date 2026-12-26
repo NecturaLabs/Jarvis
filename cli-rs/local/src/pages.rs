@@ -3,7 +3,7 @@ use crate::{
     Error, Local, Result, SCAN, digest,
     encoding::{Encoding, decode},
     files::{Inspection, mismatch},
-    storage,
+    forges, storage,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -117,7 +117,11 @@ impl Local {
         let mut whole_lines = byte;
         let mut lines = asked.unwrap_or(usize::MAX);
         for ch in content[byte..].chars() {
-            let width = if matches!(ch, '<' | '>') { 4 } else { 1 };
+            let width = if ch == '<' && forges(&content[end..]) {
+                4
+            } else {
+                1
+            };
             if room < width || lines == 0 {
                 break;
             }
@@ -153,11 +157,7 @@ impl Local {
             .created
             .get(&label)
             .is_some_and(|d| *d == digest(&content));
-        let mut note = format!(
-            "Local revision {} for read_file only, same path. ",
-            info.revision
-        );
-        note.push_str(&if total == 0 {
+        let mut note = if total == 0 {
             "The file is empty.".into()
         } else if byte == 0 && !more {
             format!(
@@ -166,7 +166,7 @@ impl Local {
             )
         } else {
             format!("Lines {from}-{last} of {total}.")
-        });
+        };
         if told {
             note.push_str(" Not sent again: you were given these lines in this request, and they are unchanged. Look above. Ask once more if they are gone.");
         }
@@ -177,7 +177,8 @@ impl Local {
                 String::new()
             };
             note.push_str(&format!(
-                " Continue with offset={next}{within} and this revision, only if you need more."
+                " Continue with offset={next}{within} and revision={}, only if you need more.",
+                info.revision
             ));
         }
         let mut result = json!({"ok":true,"text":page,"path":label,"origin":"file",
@@ -253,7 +254,7 @@ impl Local {
             .remove(label)
             .filter(|seen| seen.revision == revision)
             .unwrap_or_else(|| Inspection::new(revision));
-        seen.pages.push((byte, end, message));
+        seen.pages.push((byte, end));
         seen.message = message;
         while let Some(next) = (seen.pages.iter())
             .filter(|page| page.0 <= seen.end && seen.end < page.1)

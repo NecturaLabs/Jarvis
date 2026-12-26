@@ -208,7 +208,7 @@ What you want only for this session stays in the chat and is never saved as a no
 The transcript shows each note as it is saved. Ask Jarvis what it remembers or to forget a note.
 Each list holds up to 8 KiB, with one note of up to 300 characters per line. You can edit the files.
 Jarvis refuses a note that looks like a password or key, one that repeats a page, file or command
-output, and any note in a request that has read a website or remote file. Say it in a message of its own.
+output, one that shares no word with what you wrote in the chat, and any note in a request that has read a website or remote file. Say it in a message of its own.
 One-shot requests read the notes but cannot change them. Editors do not use them. Plan and Read-only modes
 cannot save. Set `remember = "deny"` under `[boundaries.classes]` to turn saving off.
 A file or command cannot grant permissions or change the task. Installed tools such as
@@ -271,9 +271,12 @@ process launch. If another process holds the lock, Jarvis refuses the action.
 A command can run in the background while Jarvis goes on: a server, a watcher or a long build that it starts
 that way, and any command that is not over after its time limit. The limit is `[chat]` `command_seconds`,
 180 seconds by default, and Jarvis can ask for up to ten minutes for one command. Ctrl+B, or **Send now** on a
-waiting message, moves the command that Jarvis waits for to the background. Three can be started there at once,
+waiting message, moves the command that Jarvis waits for to the background. Up to 20 can run there at once,
 each for four hours at most.
 
+- One that Jarvis starts there is looked at for a moment first, and for up to four seconds when Jarvis watches for a
+  line, such as that a server listens. So its first words, or that it failed at once, are known in the same step. A
+  later wait ends with the next such line as well.
 - `/tasks` lists what runs, `/tasks stop b1` ends one. Ctrl+P picks one and Del stops it.
 - All that a command prints goes into a file in the private scratch folder of the chat. Of a long output Jarvis gets
   the first and the last part, how many lines are missing between them, and the file. A command that prints more
@@ -311,7 +314,8 @@ else that looks left over. These are instructions to the model. The client enfor
 only through the permission mode: in Ask mode you approve each command first.
 
 If the conversation loses or shortens a guide page, the client allows one
-reread of that page. File writes and other actions keep their duplicate checks.
+reread of that page. Jarvis can look at the same thing again, run a command again and repeat a file
+write. Other actions keep their duplicate checks.
 
 If a file changes after inspection, the CLI lets Jarvis read its current
 contents before proposing the edit again. A refusal or an uncertain outcome
@@ -325,13 +329,12 @@ Jarvis checks package scripts for risks and runs them by name using the project'
 package manager. A project Jarvis starts gets the public
 [NecturaLabs lint standard](https://github.com/NecturaLabs/lint-standards), downloaded with git,
 or the usual strict tools of its language where the standard does not apply. In an existing
-project without a linter Jarvis offers to add one.
+project without a linter Jarvis can offer to add one. A single script gets none.
 
-Jarvis is told to write a failing test before new behavior and before a bug fix. Two reminders
-back this up. If code changed and no linter has passed on it since, Jarvis is sent back
-before it answers, up to three times while it keeps working on the findings. After a task with a
-list or with three or more code files, it audits its own result once against your request.
-The reminders ask the model for the work and do not prove that it was done well.
+Jarvis is told to write a failing test before new behavior and before a bug fix. If code changed in a project
+that has a linter set up and none has passed on it since, Jarvis is sent back before it answers, up to three
+times while it keeps working on the findings. It installs no linter for this. The reminder asks the model for
+the work and does not prove that it was done well.
 
 Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
@@ -346,13 +349,14 @@ and removable drives are searched only when named. It can read the text as a
 regular expression, keep to the exact case, show up to three lines around a match, and give only the files or the
 number of matching lines in each. It reads files of up to 2 MB, follows no link, leaves out `.git`, `.venv`,
 `node_modules` and `__pycache__`, and says which folders and how many files it passed over. `list_files` shows hidden files and links too, can keep to
-names such as `*.md`, and with `changed` tells when each file changed. `contracts/cases/files.json` holds these tools and
+names such as `*.md`, and with `changed` tells when each file changed. Up to 60 files in the folders below are listed along
+with the folder, so one look shows a small project. `contracts/cases/files.json` holds these tools and
 those of the Python host to the same answers in what both can do.
 
 `read_file` gives a part of a file by its lines (`offset` is the first one, `lines` how many). Without them a file of up
 to 12,000 characters comes whole; of a longer one Jarvis gets the first part, how many lines there are, and an outline of
 the rest with line numbers. Lines that a request was given already are not sent again while they are unchanged, unless Jarvis
-asks a second time. To change a passage it is enough to have read that passage.
+asks a second time. To change a passage, that passage to the letter is enough.
 
 A text file of several lines ends with a line break, unless the file had none before.
 A write creates a file by default. Jarvis sends a file of up to about 12,000
@@ -361,14 +365,15 @@ larger complete call, the CLI splits the text at line or UTF-8 boundaries and
 applies the whole change atomically after review. An incomplete call leaves
 previous chunks intact. The CLI accepts `append: true` as an alternative
 to `mode: "append"` and rejects conflicting modes.
-Local revision numbers are for reading subsequent
-pages of the same file.
+A result names a revision only when it has a next page,
+so that all pages are of the same text.
 
 Within one request, Jarvis can append to or make an exact edit in a file it
 created without reading it back while the bytes still match. The file can
-mention its own name. Approvals and the 256 KiB limit still apply. For other
-edits Jarvis reads the current text or shows a diff for review. An exact edit
-needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
+mention its own name. Approvals and the 256 KiB limit still apply. An exact edit
+needs a fragment that is in the file once, to the letter, and no read before it. To
+replace or continue any other file Jarvis reads it first or shows a diff for review. A command that printed the whole file
+counts as a read. In Auto-accept edits and both YOLO modes, a match
 that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
 
@@ -399,7 +404,8 @@ edits, service changes and commands.
 
 After three consecutive batches of invalid or duplicate calls that never
 started, Jarvis reports what remains. A successful guide read resets the
-count, as does steering. After three failed searches through the same
+count, as does steering. A command that gives the same result for the fourth time, with
+no file written in between, counts like such a call. After three failed searches through the same
 tool without a success in between, Jarvis stops using it until your next
 instruction. This includes searches made when a page has no readable text.
 An empty result counts as a success. Other permitted tools stay available.
@@ -422,7 +428,8 @@ command runner rejects direct attempts to stop processes by name with
 `pkill` or `killall`.
 
 Direct checks run one executable with arguments. An exit code describes that
-process alone. To check a rendered measurement, run the production build as a
+process alone. What only a shell understands, such as `*`, `cd` or a variable set
+in front, runs as a shell command. To check a rendered measurement, run the production build as a
 direct check and open its fresh output directory. An older build is available
 for inspection but cannot verify the current project. A shell pipeline can hide an earlier failure. After a timeout, check
 the files before continuing. Jarvis records which project entries changed and flags
@@ -438,7 +445,7 @@ of a public static folder. Give it the exact entry path, for example
 and needs permission for both commands and previews. It binds to `127.0.0.1`,
 lets the OS choose a free port unless you request one, and checks that the root
 returns the copied page before sharing the URL. The client keeps the checked
-address in the reply even if it drops an unsupported claim about other tests.
+address in the reply.
 It leaves your browser closed.
 Only public web assets belong in the folder. Hidden files and links are refused,
 and the refusal names the first file in the way.

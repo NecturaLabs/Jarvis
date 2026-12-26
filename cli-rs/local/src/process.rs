@@ -29,6 +29,10 @@ const TEST_TAIL: u64 = 8_192;
 const TOO_MUCH: u64 = 256 << 20;
 /// How long to wait for the first words of what a command started and left running.
 const LINGER: Duration = Duration::from_millis(300);
+/// How long to look at a command that goes to the background: whether it fails at once, and for the
+/// first line that is watched for, such as that a server listens.
+const FIRST_LOOK: Duration = Duration::from_millis(250);
+const FIRST_LINE: Duration = Duration::from_secs(4);
 
 pub enum Stage {
     Direct(Vec<String>),
@@ -394,17 +398,20 @@ enum Look {
     TimedOut,
 }
 
+/// What ends the wait for a command, beside its own end.
+struct Until<'a> {
+    /// A line of it.
+    watch: Option<&'a Regex>,
+    deadline: Instant,
+    cancel: &'a AtomicBool,
+    /// Whether its sandbox ended it at a limit.
+    is_shut: &'a dyn Fn() -> bool,
+}
+
 impl Local {
-    /// Waits for a command: until it is over, whatever it left running, or no longer waited for.
-    fn attend(
-        &self,
-        child: &mut Child,
-        tree: &Tree,
-        output: &Output,
-        deadline: Instant,
-        cancel: &AtomicBool,
-        is_shut: &dyn Fn() -> bool,
-    ) -> Look {
+    /// Waits for a command: until it is over, whatever it left running, prints a line that is
+    /// watched for, or is no longer waited for.
+    fn attend(&self, child: &mut Child, tree: &Tree, output: &Output, until: &Until<'_>) -> Look {
         let tasks = &self.tasks.0;
         let mut pause = Duration::from_millis(1);
         let mut looked = Instant::now();
@@ -421,17 +428,23 @@ impl Local {
                 Ok(None) => {}
                 Err(_) => return Look::Stopped("output_failed"),
             }
-            if cancel.load(Ordering::Relaxed) {
+            if until.cancel.load(Ordering::Relaxed) {
                 return Look::Stopped("cancelled");
             }
             if looked.elapsed() >= Duration::from_millis(50) {
+                if let Some(watch) = until.watch
+                    && let Some((lines, _)) = output.from(0, u64::MAX).0.rsplit_once('\n')
+                    && lines.lines().any(|line| watch.is_match(line))
+                {
+                    return Look::TimedOut;
+                }
                 if !self.allowed() {
                     return Look::Stopped("cancelled");
                 }
                 if output.too_much() {
                     return Look::Stopped("too_much");
                 }
-                if is_shut() {
+                if (until.is_shut)() {
                     return Look::Stopped("limit");
                 }
                 let newest = output.line();
@@ -444,7 +457,7 @@ impl Local {
             if tasks.handed_off() {
                 return Look::HandedOff;
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= until.deadline {
                 return Look::TimedOut;
             }
             std::thread::sleep(pause);
@@ -560,11 +573,25 @@ impl Local {
         };
         // Asked for before this command began, it was meant for another one.
         self.tasks.0.handed_off();
-        let look = if way.background {
-            Look::HandedOff
+        let deadline = if way.background {
+            deadline.min(
+                began
+                    + if way.watch.is_some() {
+                        FIRST_LINE
+                    } else {
+                        FIRST_LOOK
+                    },
+            )
         } else {
-            self.attend(&mut child, &tree, &output, deadline, cancel, is_shut)
+            deadline
         };
+        let until = Until {
+            watch: way.watch.filter(|_| way.background),
+            deadline,
+            cancel,
+            is_shut,
+        };
+        let look = self.attend(&mut child, &tree, &output, &until);
         let stays = self.keeps;
         let printed = |output: &Output| output.from(0, u64::MAX).0;
         let shown = |output: &Output| {
@@ -612,6 +639,7 @@ impl Local {
                             output,
                             began,
                             watch: None,
+                            told: 0,
                             private: way.private,
                             standing: self.standing(),
                         });
@@ -625,6 +653,8 @@ impl Local {
                 exit
             }
             Look::HandedOff | Look::TimedOut if stays => {
+                // What it prints from here on is told later.
+                let told = output.from(0, u64::MAX).1;
                 let (text, truncated) = shown(&output);
                 let id = self.tasks.0.add(Moving {
                     command: way.script.to_owned(),
@@ -633,6 +663,7 @@ impl Local {
                     output,
                     began,
                     watch: way.watch.cloned(),
+                    told,
                     private: way.private,
                     standing: self.standing(),
                 });
@@ -644,7 +675,7 @@ impl Local {
                     ),
                     _ => format!("The user moved it to the background, where it goes on as {id}."),
                 };
-                let so_far = if way.background || text.is_empty() {
+                let so_far = if text.is_empty() {
                     String::new()
                 } else {
                     format!("\nWhat it printed so far:\n{text}")
@@ -658,7 +689,12 @@ impl Local {
                     uncertain: false,
                     truncated,
                     note: Some(format!(
-                        "Do not start it a second time. {} command_output shows what it printed and can wait for it, stop_command ends it.",
+                        "{}{} command_output shows what it prints from here on, stop_command ends it.",
+                        if way.background {
+                            ""
+                        } else {
+                            "Do not start it a second time. "
+                        },
                         if self.wakes {
                             "You are told when it ends, also after your answer: then a new turn begins by itself."
                         } else {

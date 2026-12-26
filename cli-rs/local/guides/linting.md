@@ -25,10 +25,9 @@ TypeScript and report nearly every line of untyped code. Say that types were not
 type comments or null checks only to please them.
 
 If the standard does not cover the language or cannot run on this PC, set up the usual strict
-formatter and linter of that language and say so. For a single script, run the linter on it
-without installing anything into the folder. If an existing project of the user has no linter,
-check your files with one that is on the computer, in one command. Do not install one or look for
-more, and offer to add the standard.
+formatter and linter of that language and say so. A single script needs no linter: run it. If an
+existing project of the user has none, set none up and look for none. After a large change you can
+offer to add the standard.
 
 Let the tools do the work. In a project you started, run the fixer on everything after each larger
 step: npx biome check --write --unsafe --reporter=github . or ruff check --fix with ruff format.

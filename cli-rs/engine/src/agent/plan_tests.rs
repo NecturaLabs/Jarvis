@@ -330,42 +330,26 @@ fn the_lint_reminder_puts_the_user_first_and_ends_with_a_refusal() {
     assert!(!turn.carry_on("Done", None, false, &mut vec![]));
 }
 
+/// Asked to audit its work, the model found nothing and undid it once to see its tests fail.
 #[test]
-fn larger_code_work_is_audited_once_after_its_tasks() {
+fn an_answer_after_large_work_stands_once_its_tasks_are_done() {
     let ok = json!({"ok":true});
     let mut turn = Turn::default();
-    for path in ["a.md", "b.md", "c.md", "a.py", "b.py"] {
+    for path in ["a.py", "b.py", "c.py", "d.py"] {
         turn.note_lint("write_file", &json!({"path":path}), &ok);
     }
     let passed = json!({"ok":true,"started":true,"exit_code":0});
     turn.note_lint("run_command", &json!({"command":"ruff check"}), &passed);
-    assert!(
-        !turn.carry_on("Done", None, false, &mut vec![]),
-        "two files"
-    );
-
     let mut ui = Events::default();
     let row = |status: &str| json!({"content":"Build it","status":status});
-    replace(
-        &mut turn,
-        &mut ui,
-        json!([row("completed"), row("in_progress")]),
-    );
+    let open = json!([row("completed"), row("in_progress")]);
+    replace(&mut turn, &mut ui, open);
     let mut messages = vec![];
     assert!(turn.carry_on("Done", None, false, &mut messages));
     let note = messages[1]["content"].as_str().unwrap();
-    assert!(
-        note.contains("Open tasks") && !note.contains("Audit"),
-        "{note}"
-    );
-    replace(
-        &mut turn,
-        &mut ui,
-        json!([row("completed"), row("completed")]),
-    );
-    assert!(turn.carry_on("Done", None, false, &mut messages));
-    let note = messages[3]["content"].as_str().unwrap();
-    assert!(note.contains("Audit your work"), "{note}");
+    assert!(note.contains("Open tasks"), "{note}");
+    let done = json!([row("completed"), row("completed")]);
+    replace(&mut turn, &mut ui, done);
     assert!(!turn.carry_on("Done", None, false, &mut messages));
 }
 
@@ -829,16 +813,22 @@ fn a_task_list_left_behind_is_shown_to_the_model_again() {
         ..Default::default()
     };
     // Reading comes first and is no progress yet. After a change, a round of it is one step.
-    assert_eq!(turn.stale_list("read_file", true, &conv), None);
-    assert_eq!(turn.stale_list("run_command", true, &conv), None);
+    for _ in 0..9 {
+        assert_eq!(turn.stale_list("read_file", true, &conv), None);
+    }
+    for _ in 0..7 {
+        assert_eq!(turn.stale_list("run_command", true, &conv), None);
+    }
     assert_eq!(turn.stale_list("read_file", false, &conv), None);
     let note = turn.stale_list("read_file", true, &conv).unwrap();
     assert!(note.contains("- [>] Set up\n- [ ] Test it"), "{note}");
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
     assert_eq!(turn.stale_list("todo_write", true, &conv), None);
-    // It waits for the last call of a group.
-    assert_eq!(turn.stale_list("write_file", false, &conv), None);
-    assert_eq!(turn.stale_list("write_file", false, &conv), None);
+    // It waits for the last call of a group, and a group is one step however much it holds.
+    for _ in 0..9 {
+        assert_eq!(turn.stale_list("write_file", false, &conv), None);
+    }
+    assert_eq!(turn.stale_list("write_file", true, &conv), None);
     turn.plan_entries = Some(vec![json!({"content":"Set up","status":"completed"})]);
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
 }
@@ -883,4 +873,9 @@ fn a_second_search_in_vain_is_told_to_doubt_what_it_assumes() {
         hint("run_command", &grep, &nothing),
         Some(notes::NOTHING_FOUND)
     );
+    // After a change, finding nothing is what was hoped for.
+    turn.touched.push("lamp.py".into());
+    for _ in 0..4 {
+        assert_eq!(turn.fruitless_hint("run_command", &grep, &nothing), None);
+    }
 }

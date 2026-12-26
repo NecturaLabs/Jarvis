@@ -81,6 +81,70 @@ fn inert(text: &str) -> String {
     text.replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Whether a text that begins with `<` could end the data it stands in or pass for a part of the chat.
+/// The names in such marks are common in code (`Vec<User>`, `i < data.length`), so it has to be a
+/// whole mark.
+pub(crate) fn forges(text: &str) -> bool {
+    const MARKS: [&str; 23] = [
+        "data",
+        "persisted-output",
+        "heard",
+        "tool",
+        "tool_call",
+        "tool_calls",
+        "tool_response",
+        "function",
+        "function_call",
+        "function_calls",
+        "invoke",
+        "parameter",
+        "think",
+        "thinking",
+        "reasoning",
+        "system",
+        "system-reminder",
+        "user",
+        "assistant",
+        "start_of_turn",
+        "end_of_turn",
+        "bos",
+        "eos",
+    ];
+    // Without the characters that do not show, which could hide one.
+    let near: String = text[1..]
+        .chars()
+        .filter(|c| c.is_ascii() && (!c.is_ascii_control() || c.is_ascii_whitespace()))
+        .take(64)
+        .collect();
+    let mark = near.trim_start();
+    let end = mark.strip_prefix('/');
+    let mark = end.unwrap_or(mark).trim_start();
+    if let Some(special) = mark.strip_prefix('|') {
+        return special.starts_with(|c: char| c.is_ascii_alphanumeric());
+    }
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let (name, after) = mark.split_at(mark.find(|c| !part(c)).unwrap_or(mark.len()));
+    if end.is_some() {
+        return name.starts_with("jarvis") || MARKS.iter().any(|m| m.eq_ignore_ascii_case(name));
+    }
+    near.starts_with(name)
+        && (name.starts_with("jarvis") || MARKS.contains(&name))
+        && (after.is_empty() || after.starts_with([' ', '\t', '\r', '\n', '>', '=', '/']))
+}
+
+/// Text of a file or a command between the marks of data. Its brackets stay as they are, so that
+/// code reads as it is written, except where they could end the data or pass for a part of the chat.
+pub(crate) fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        out.push_str(if forges(&rest[at..]) { "&lt;" } else { "<" });
+        rest = &rest[at + 1..];
+    }
+    out + rest
+}
+
 fn action_hash(op: &str, args: &Value) -> String {
     // Keep Python's sorted, ASCII-escaped identity even when the application uses preserve_order.
     let mut canonical = json!({"args":args,"op":op});
@@ -215,6 +279,8 @@ struct Turn {
     /// What of each file the model has in front of it.
     given: HashMap<String, pages::Given>,
     entries: HashMap<String, String>,
+    /// What the commands of this request printed, as the model was shown it.
+    printed: Vec<String>,
     created: HashMap<String, String>,
     refused: HashSet<String>,
     /// Files whose replacement by a much shorter text was questioned, and in which message.
@@ -223,10 +289,7 @@ struct Turn {
     reviews: HashMap<String, (String, u64)>,
     edit_denied: bool,
     command_stop: bool,
-    seen: HashMap<String, u64>,
-    pages: HashMap<PathBuf, HashSet<String>>,
     denied: HashSet<String>,
-    actions: u64,
     numbers: calc::Sources,
 }
 
@@ -419,17 +482,9 @@ impl Local {
     /// New direction or lost context permits rereading, never replaying effects.
     pub fn revisit_inspections(&mut self) {
         self.turn.given.clear();
-        for key in self.turn.pages.drain().flat_map(|(_, keys)| keys) {
-            self.turn.seen.remove(&key);
-        }
     }
     fn forget_pages(&mut self, path: &std::path::Path) {
         self.turn.given.remove(&self.label(path));
-        if let Some(pages) = self.turn.pages.remove(path) {
-            for key in pages {
-                self.turn.seen.remove(&key);
-            }
-        }
     }
     /// How long a command is waited for unless it says otherwise, and how long at most.
     pub fn set_timeout(&mut self, timeout: Duration, longest: Duration) {
@@ -585,10 +640,7 @@ impl Local {
             ));
         }
         let key = action_hash(name, args);
-        if !self.mode.unrestricted()
-            && (self.turn.seen.get(&key) == Some(&self.turn.actions)
-                || self.turn.denied.contains(&key))
-        {
+        if !self.mode.unrestricted() && self.turn.denied.contains(&key) {
             return Err(Error::new(
                 "repeated",
                 "repeated",
@@ -617,20 +669,6 @@ impl Local {
             self.files(name, args, cancel, approve)
         };
         if let Ok(out) = &result {
-            if out["acted"] == true {
-                self.turn.actions += 1;
-            }
-            if matches!(name, "list_files" | "search_files" | "read_file")
-                && let Ok(path) = self.resolve(
-                    args["path"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("."),
-                )
-            {
-                self.turn.pages.entry(path).or_default().insert(key.clone());
-            }
-            self.turn.seen.insert(key, self.turn.actions);
             self.remember(out);
             if let Some(text) = out["text"].as_str() {
                 self.turn.numbers.stage(text);
@@ -766,7 +804,7 @@ impl Local {
         let text = out["text"].as_str().unwrap_or_default();
         let mut model = match out["origin"].as_str() {
             Some(origin @ ("file" | "shell")) => {
-                format!("<data origin=\"{origin}\">{}</data>", inert(text))
+                format!("<data origin=\"{origin}\">{}</data>", quoted(text))
             }
             _ => inert(text),
         };
@@ -777,7 +815,13 @@ impl Local {
         if let Some(outline) = out["outline"].as_str() {
             model.push_str(&format!(
                 "\nWhat the rest holds, by line:\n<data origin=\"file\">{}</data>",
-                inert(outline)
+                quoted(outline)
+            ));
+        }
+        if let Some(below) = out["below"].as_str() {
+            model.push_str(&format!(
+                "\nWhat its folders hold, without hidden, installed and built ones:\n<data origin=\"file\">{}</data>",
+                quoted(below)
             ));
         }
         out["model_text"] = json!(model);
@@ -828,6 +872,49 @@ impl Local {
         parts.next().is_some()
             && !self.root.join(folder).exists()
             && !MANIFESTS.iter().any(|name| self.root.join(name).exists())
+    }
+
+    /// Whether a linter is set up for a file of this project: in its folder or one above it.
+    pub fn has_linter(&self, path: &str) -> bool {
+        const SETTINGS: [&str; 17] = [
+            ".lint",
+            "Cargo.toml",
+            "go.mod",
+            "ruff.toml",
+            ".ruff.toml",
+            ".flake8",
+            ".pylintrc",
+            "biome.json",
+            "biome.jsonc",
+            ".oxlintrc.json",
+            "eslint.config.js",
+            "eslint.config.mjs",
+            "eslint.config.ts",
+            ".golangci.yml",
+            ".rubocop.yml",
+            ".clang-tidy",
+            ".pre-commit-config.yaml",
+        ];
+        // Files that hold more than a linter's settings, and what shows that they hold those.
+        const PARTS: [(&str, &str); 4] = [
+            ("package.json", "lint"),
+            ("pyproject.toml", "[tool.ruff"),
+            ("pyproject.toml", "[tool.pylint"),
+            ("Makefile", "\nlint:"),
+        ];
+        let Ok(path) = self.resolve(path) else {
+            return false;
+        };
+        let folders = path.ancestors().skip(1);
+        folders
+            .take_while(|folder| folder.starts_with(&self.root))
+            .any(|folder| {
+                SETTINGS.iter().any(|name| folder.join(name).exists())
+                    || PARTS.iter().any(|(name, sign)| {
+                        storage::read(&folder.join(name), LIMIT)
+                            .is_ok_and(|(text, _)| String::from_utf8_lossy(&text).contains(sign))
+                    })
+            })
     }
 
     /// Where a new project belongs. Left to find out, the model chose differently each time.

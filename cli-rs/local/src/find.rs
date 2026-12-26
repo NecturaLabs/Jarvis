@@ -5,8 +5,8 @@ use crate::{
     Error, Local, Result,
     encoding::readable,
     files::{SKIP, mismatch, page_note, size},
-    inert,
     places::{Places, unlikely},
+    quoted,
     storage::{Dir, Info, Kind, split},
     trust,
 };
@@ -45,6 +45,10 @@ const READERS: usize = 8;
 const KEPT_HITS: usize = 200;
 /// Searches that were cut and can go on.
 const CUT_SEARCHES: usize = 4;
+/// How many files below a folder are listed along with it, and what it never lists of them: what a
+/// build made.
+const BELOW: usize = 60;
+const BUILT: [&str; 2] = ["target", "dist"];
 /// What the note of a page may take of its budget.
 const ROOM: usize = 190;
 
@@ -110,7 +114,7 @@ impl Rows {
             self.count(path, info, &line);
             return;
         }
-        let cost = inert(&line).chars().count() + 1;
+        let cost = quoted(&line).chars().count() + 1;
         if self.entries.len() >= if excerpt.is_some() { 100 } else { 200 }
             || self.used + cost > self.budget.saturating_sub(ROOM)
         {
@@ -729,6 +733,9 @@ impl Local {
         for group in [&mut dirs, &mut files] {
             group.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
         }
+        let everything = named.is_none() && rows.offset == 0;
+        let dated = args["changed"] == true;
+        let folders: Vec<_> = dirs.iter().map(|(name, _)| scope.join(name)).collect();
         for (name, info) in dirs.into_iter().chain(files) {
             if named.as_ref().is_some_and(|named| !named.is_match(&name)) {
                 continue;
@@ -738,11 +745,8 @@ impl Local {
                 format!("dir  {label}")
             } else if info.link {
                 format!("link {label}")
-            } else if args["changed"] == true {
-                let size = size(info.size);
-                format!("file {label} ({size}, {})", self.changed(&info))
             } else {
-                format!("file {label} ({})", size(info.size))
+                format!("file {label} ({})", self.told(&info, dated))
             };
             rows.add(&label, &info, line, None, true);
             if rows.index == rows.offset {
@@ -757,7 +761,55 @@ impl Local {
         if given.is_some() && given != before.as_deref() && !whole {
             return Err(mismatch("list_files"));
         }
-        rows.finish(false, "")
+        let mut listed = rows.finish(false, "")?;
+        if everything && listed["truncated"] == false {
+            listed["below"] = json!(self.below(folders, dated, cancel));
+        }
+        Ok(listed)
+    }
+
+    /// How large a file is, and when it changed if that was asked for.
+    fn told(&self, info: &Info, dated: bool) -> String {
+        let size = size(info.size);
+        if dated {
+            format!("{size}, {}", self.changed(info))
+        } else {
+            size
+        }
+    }
+
+    /// The files in these folders and all folders in them, a row each. None when there are none, or
+    /// more than one look at a small project should show.
+    fn below(&self, mut folders: Vec<PathBuf>, dated: bool, cancel: &AtomicBool) -> Option<String> {
+        let left_out = |path: &Path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_none_or(|name| {
+                name.starts_with('.')
+                    || SKIP.contains(&name)
+                    || BUILT.contains(&name)
+                    || self.hides(path, name)
+            })
+        };
+        let (mut rows, mut looked) = (vec![], 0);
+        folders.reverse();
+        while let Some(folder) = folders.pop() {
+            if left_out(&folder) {
+                continue;
+            }
+            looked += 1;
+            let (mut dirs, mut files) = self.entries(&folder, cancel).ok()?;
+            if looked + dirs.len() > BELOW || rows.len() + files.len() > BELOW {
+                return None;
+            }
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            dirs.sort_by(|a, b| b.0.cmp(&a.0));
+            rows.extend(files.into_iter().map(|(name, info)| {
+                let label = self.label(&folder.join(name));
+                format!("{label} ({})", self.told(&info, dated))
+            }));
+            folders.extend(dirs.into_iter().map(|(name, _)| folder.join(name)));
+        }
+        (!rows.is_empty()).then(|| rows.join("\n"))
     }
 
     /// Where a search begins, and where it goes on when it finds nothing there.

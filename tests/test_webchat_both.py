@@ -275,7 +275,7 @@ def test_a_part_of_a_long_file_is_changed_and_a_file_keeps_its_encoding(web: Pro
     model = ListModel(
         [
             called("write_file", "w1", path="long.txt", **change),
-            called("read_file", "r1", path="long.txt", offset=19_999),
+            called("read_file", "r1", path="long.txt", offset=19_999, lines=4),
             called("write_file", "w2", path="long.txt", **change),
             called("read_file", "r2", path="wide.txt"),
             called("write_file", "w3", path="wide.txt", mode="append", content="é\n"),
@@ -283,8 +283,10 @@ def test_a_part_of_a_long_file_is_changed_and_a_file_keeps_its_encoding(web: Pro
         ]
     )
     web.ask(model, "Replace old with new in long.txt and add a line to wide.txt.")
-    unread, _, _, wide, _ = _results(model)
-    assert "read" in unread.lower()
+    first, part, _, wide, _ = _results(model)
+    # The passage to the letter, once in the file, is enough. Asked again, it changes nothing more.
+    assert first.startswith("Wrote")
+    assert "new" in part
     assert (files / "long.txt").read_text() == f"{long}new\n{long}"
     assert "Tide é" in wide
     assert (files / "wide.txt").read_bytes() == "Tide é\nold\né\n".encode("utf-16")

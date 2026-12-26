@@ -136,6 +136,11 @@ pub trait Workspace {
     fn commands_blocked(&self) -> bool;
     /// Whether the mode lifts the limits on repeating this tool.
     fn unrestricted(&self, name: &str) -> bool;
+    /// Whether the same call of this tool may be made again: to look once more, or to run a command a
+    /// second time. The model knows why. One that brings nothing new over and over ends the work.
+    fn repeats(&self, _name: &str) -> bool {
+        false
+    }
     /// Whether a command does nothing but change files, so the edit mode covers it.
     fn automatic_file_command(&self, args: &Value) -> bool;
     /// Whether this value appears in text the user did not write.
@@ -150,6 +155,10 @@ pub trait Workspace {
     }
     fn document_allowed(&self, args: &Value, outside: &[String]) -> bool;
     fn starts_project(&self, path: &str) -> bool;
+    /// Whether the project that this file belongs to has a linter set up.
+    fn has_linter(&self, _path: &str) -> bool {
+        false
+    }
     /// One name for a file, however its path is written.
     fn revision_key(&self, path: &str) -> Option<String>;
     /// Whether a file that was read now holds something else, so that it may be read again.

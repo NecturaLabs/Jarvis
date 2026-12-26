@@ -50,6 +50,7 @@ pub fn abilities(channel: &str) -> Abilities {
     };
     match channel {
         "interactive" => Abilities {
+            shown: true,
             unlimited: true,
             waits: true,
             wakes: true,
@@ -67,6 +68,7 @@ pub fn abilities(channel: &str) -> Abilities {
             ..all
         },
         "one-shot" | "listen" => Abilities {
+            shown: channel == "one-shot",
             unlimited: true,
             unattended: channel == "one-shot",
             auto_edits: true,
@@ -75,6 +77,7 @@ pub fn abilities(channel: &str) -> Abilities {
             ..all
         },
         "editor" => Abilities {
+            shown: true,
             cites: true,
             streams: true,
             activity: true,
@@ -470,6 +473,12 @@ impl Workspace for Client {
     fn unrestricted(&self, name: &str) -> bool {
         self.local.unrestricted_local(name)
     }
+    fn repeats(&self, name: &str) -> bool {
+        let looks = |name| tools::lookup(name).is_some_and(|tool| tool["effect"] != true);
+        let kept = matches!(name, "todo_write" | "read_guide" | "use_tools");
+        let again = matches!(name, "run_command" | "write_file") || !kept && looks(name);
+        again && !self.for_callers
+    }
     fn automatic_file_command(&self, args: &Value) -> bool {
         self.local.automatic_file_command(args)
     }
@@ -481,6 +490,9 @@ impl Workspace for Client {
     }
     fn starts_project(&self, path: &str) -> bool {
         self.local.starts_project(path)
+    }
+    fn has_linter(&self, path: &str) -> bool {
+        self.local.has_linter(path)
     }
     fn revision_key(&self, path: &str) -> Option<String> {
         self.local.revision_key(path)
@@ -530,7 +542,13 @@ impl Workspace for Client {
         if self.for_callers {
             return not_for_callers();
         }
-        self.local.remember_note(args, seen)
+        let conv = &self.session.conv;
+        let earlier = conv.turns().iter().map(|turn| &turn["request"]);
+        let chat: Vec<_> = earlier
+            .chain([&conv.data["summary"]])
+            .filter_map(Value::as_str)
+            .collect();
+        self.local.remember_note(args, seen, &chat.join("\n"))
     }
     fn has_scratch(&self) -> bool {
         self.local.scratch_dir().is_some()

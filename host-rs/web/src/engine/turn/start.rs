@@ -267,6 +267,7 @@ impl Start<'_> {
                 "wakes": true,
                 "streams": true,
                 "steps": true,
+                "shown": true,
                 "checkpoints": true,
                 "pictures": self.sees,
             },

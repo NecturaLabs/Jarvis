@@ -521,7 +521,8 @@ fn a_command_goes_on_after_its_request_and_begins_the_next_one() {
     engine.say(keeping(1, json!({})));
     let waits = "echo begun; until [ -e go ]; do sleep 0.05; done; echo over; exit 3";
     let args = json!({"command":waits,"background":true});
-    let (said, finish) = does(&mut engine, "r1", "run_command", &args);
+    let (first, finish) = does(&mut engine, "r1", "run_command", &args);
+    let said = &first;
     assert!(said.contains("Started in the background as b1"), "{said}");
     assert!(said.contains("You are told when it ends"), "{said}");
     assert_eq!(finish["tasks"][0]["id"], "b1", "{finish}");
@@ -540,10 +541,10 @@ fn a_command_goes_on_after_its_request_and_begins_the_next_one() {
     engine.say(keeping(2, json!({})));
     let args = json!({"id":"b1"});
     let (said, _) = does(&mut engine, "r2", "command_output", &args);
-    assert!(
-        said.contains("begun") && said.contains("is running"),
-        "{said}"
-    );
+    assert!(said.contains("is running"), "{said}");
+    // Its first words are told at the start if they come at once, else here, and only once.
+    let told = [&first, &said].map(|said| said.matches("begun").count());
+    assert_eq!(told.iter().sum::<usize>(), 1, "{first}\n{said}");
     engine.say(keeping(3, json!({})));
     let args = json!({"command":"sleep 30","background":true});
     let (said, finish) = does(&mut engine, "r3", "run_command", &args);
