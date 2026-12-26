@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CARGO_INCREMENTAL: 0 # nothing here is built twice
+  CARGO_INCREMENTAL: 0 # no build here continues an earlier one
   RUST_TEST_THREADS: 1
   PIPEWIRE_REMOTE: /nonexistent
   PULSE_SERVER: unix:/nonexistent
