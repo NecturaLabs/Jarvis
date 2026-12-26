@@ -233,11 +233,13 @@ async fn answer(
 /// Something the other side says that the request must hear.
 enum Said {
     Stop,
+    /// Whoever asked is gone, and keeps nothing any more.
+    Gone,
     Kept,
     Watched(Map<String, Value>),
 }
 
-/// Reads what the other side says until it is gone, which is a stop, too.
+/// Reads what the other side says until it is gone.
 fn hears(line: &Line, inbox: &Inbox, said: &mpsc::UnboundedSender<Said>) {
     for words in std::io::stdin().lock().lines() {
         let mut words: Value = serde_json::from_str(&words.unwrap_or_default()).unwrap_or_default();
@@ -264,7 +266,7 @@ fn hears(line: &Line, inbox: &Inbox, said: &mpsc::UnboundedSender<Said>) {
             _ => break,
         }
     }
-    drop(said.send(Said::Stop));
+    drop(said.send(Said::Gone));
 }
 
 /// Raised when the lines change their form, here and in `tools/turn_line.py`.
@@ -305,6 +307,7 @@ async fn answers() -> anyhow::Result<std::process::ExitCode> {
             biased;
             Some(said) = said.recv() => match said {
                 Said::Stop => engaged.stop(),
+                Said::Gone => break, // The server drops a request, too, whose worker is gone.
                 Said::Kept => {
                     engaged.saved();
                     engaged.kept();
@@ -317,5 +320,6 @@ async fn answers() -> anyhow::Result<std::process::ExitCode> {
             },
         }
     }
+    drop(engaged); // Its sandboxes end with it.
     std::process::exit(0) // The thread that listens never ends by itself.
 }
