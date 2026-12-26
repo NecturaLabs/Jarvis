@@ -807,9 +807,23 @@ def test_web_repair_scope_outcomes(
     assert "private marker" not in str(stats)
 
 
-@pytest.mark.parametrize("reread", [True, False])
-def test_a_resumed_request_reads_a_file_again_before_it_changes_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, reread: bool
+@pytest.mark.parametrize(
+    ("reread", "change", "after"),
+    [
+        (True, {"mode": "write", "content": "n = 1\nm = 2"}, "n = 1\nm = 2"),
+        (False, {"mode": "write", "content": "n = 1\nm = 2"}, "n = 1"),
+        # An exact passage that is there once proves itself what the file says now.
+        (False, {"mode": "edit", "find": "1", "content": "2"}, "n = 2"),
+        (False, {"mode": "edit", "find": "3", "content": "2"}, "n = 1"),
+    ],
+)
+def test_a_resumed_request_reads_a_file_again_before_it_replaces_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
+    after: str,
+    *,
+    reread: bool,
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
@@ -835,11 +849,9 @@ def test_a_resumed_request_reads_a_file_again_before_it_changes_it(
     snapshots = [wire.clean_checkpoint(r["checkpoint"]) for r in checkpoints if "checkpoint" in r]
     assert snapshots[-1]
     actions = [read] if reread else []
-    actions.append(
-        ("write_file", {"path": "answer.py", "mode": "edit", "find": "1", "content": "2"})
-    )
+    actions.append(("write_file", {"path": "answer.py", **change}))
     run(actions, snapshots[-1])
-    assert target.read_text() == ("n = 2" if reread else "n = 1")
+    assert target.read_text() == after
 
 
 def test_web_repair_inventory_reports_omitted_files(
@@ -1789,7 +1801,7 @@ def test_workspace_vote_does_not_request_a_copy_of_a_long_nonpublic_brief(
     assert vote["max_tokens"] == 224
 
 
-@pytest.mark.parametrize("mode", ["create", "edit"])
+@pytest.mark.parametrize("mode", ["create", "write"])
 def test_existing_target_or_missing_inspection_is_recoverable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -1797,11 +1809,13 @@ def test_existing_target_or_missing_inspection_is_recoverable(
     file = tmp_path / "item"
     file.write_text("old line", encoding="utf-8")
     args: dict[str, object] = {"path": "item", "mode": "edit", "content": "new", "find": "old"}
-    first: dict[str, object] = (
-        args if mode == "edit" else {"path": "item", "mode": "create", "content": "new"}
+    first: dict[str, object] = {"path": "item", "mode": mode, "content": "new"}
+    calls: list[dict[str, Any]] = []
+    model = _model(
+        calls, ("write_file", first), ("read_file", {"path": "item"}), ("write_file", args)
     )
-    model = _model([], ("write_file", first), ("read_file", {"path": "item"}), ("write_file", args))
     reply = answer(model, [], "Change old to new in item.", lambda _: None)
+    assert "Wrote" not in calls[1]["messages"][-1]["content"]
     assert file.read_text(encoding="utf-8") == "new line"
     assert "file change was refused" not in reply
 
@@ -2319,7 +2333,7 @@ def test_web_partial_inspection_still_reports_no_file_edit(
 ) -> None:
     _workspace(monkeypatch, tmp_path)
     (tmp_path / "page").write_text("first\nsecond\n")
-    model = _model([], ("read_file", {"path": "page", "from_line": 2}))
+    model = _model([], ("read_file", {"path": "page", "offset": 2}))
     reply = answer(model, [], "Check the second line.", lambda _: None)
     assert "No file edits were recorded" in reply
 
