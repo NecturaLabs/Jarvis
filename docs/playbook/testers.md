@@ -117,7 +117,7 @@ with different bytes under the same number. The site builder reads the number
 from every executable.
 
 Macs and ARM64 have no new builds for now, and an installed client keeps the build it has. The live release still
-offers its three ARM64 files. The site takes files of one build only, so the next release drops these three:
+offers its three ARM64 files. The site takes files of one build only, so the next release must drop those three. To do that:
 
 - Take them out of `TARGETS` in `tools/webchat_site.py` and out of `sha256.json`.
 - Let `install.sh.in` and `install.ps1.in` say that there is no build for that system.
