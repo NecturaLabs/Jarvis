@@ -63,8 +63,7 @@ impl Local {
             }
             let text = preferences(&folder)
                 .map_or(Some(None), |text| (!text.is_empty()).then_some(Some(text)))?;
-            let path = path.strip_prefix(&self.root).ok()?;
-            Some(json!({"path":path.display().to_string(),"text":text}))
+            Some(json!({"path":self.label(&path),"text":text}))
         })
     }
 }
