@@ -58,6 +58,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - In the terminal client Jarvis reads its guides beside its first look at the files, not in a step of their own, makes several edits
   and the test for them in one step, and may run tests to find a cause. It is shown its task list after eight steps of work, no longer
   after two, and is not told to doubt a search that finds nothing once it changed a file.
+- Several parts that a spec has settled are built side by side: all their tests, one run, all their code, one run. The guide for tests
+  had Jarvis take them one by one, four steps each.
 - After larger work Jarvis is no longer sent back to audit it before it answers, in the terminal client and in Jarvis Web. In eight
   recorded cases it found nothing, spent up to seven steps on it, and once took its own fix out of the files and wrote it again.
 - In the terminal client a check such as `cat notes/*.md` or `cd web && npm test` works at the first try. It ran without a shell, so it
