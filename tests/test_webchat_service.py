@@ -2660,7 +2660,7 @@ def test_site_offers_one_installer_for_the_gateway_client(
     (client / "sha256.json").write_text(json.dumps(pins))
     monkeypatch.setitem(tool["build"].__globals__, "CLIENT", client)
     tool["build"](api, tmp_path, page=page, client_dir=client)
-    assert len(list((tmp_path / "cli").glob("*/*"))) == 6
+    assert len(list((tmp_path / "cli").glob("*/*"))) == 5
     assert json.loads((tmp_path / "cli/release.json").read_text()) == {"build": 42, "sha256": pins}
     for target, digest in pins.items():
         suffix = "ps1" if target.endswith("-msvc") else "sh"

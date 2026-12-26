@@ -58,25 +58,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  x86_64_apple_darwin:
-    runs-on: macos-15-intel
-    permissions:
-      contents: read
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: bash cli-rs/build-web.sh x86_64-apple-darwin
-        shell: bash
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: web-x86_64-apple-darwin
-          path: cli-rs/dist/jarvis-*
-          if-no-files-found: error
-          retention-days: 7
-
   aarch64_apple_darwin:
     runs-on: macos-latest
     permissions:
