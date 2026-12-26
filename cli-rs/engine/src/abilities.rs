@@ -28,6 +28,8 @@ pub struct Abilities {
     pub documents: bool,
     /// Serve a page of the project on this computer.
     pub serves_sites: bool,
+    /// A command may name the port of its server, for the tools beside the engine to open.
+    pub live_apps: bool,
     /// The user can send pictures, and the model sees what a preview shows.
     pub pictures: bool,
     /// Code written in a request goes through the project's linter before the answer. For a computer

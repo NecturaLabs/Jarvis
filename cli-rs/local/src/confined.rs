@@ -12,9 +12,10 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
+    os::unix::net::{UnixListener, UnixStream},
     path::{Component, Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -31,6 +32,10 @@ const LONGEST_ANSWER: u64 = 16 * 1024;
 const LONGEST_FILE: u64 = 4 * 1024 * 1024;
 /// Bytes a command that may change nothing can write where its scratch folder was.
 const SCRATCH: &str = "134217728";
+/// Commands of one chat that serve an app at once.
+const SERVE: usize = 2;
+/// What stands before the port and the ID of one in the name of its socket until it has an ID.
+const BEGINS: &str = "begins";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +70,9 @@ struct Settings {
     /// A socket where the other side opens a way out for one command. Without it there is none.
     #[serde(default)]
     network: Option<PathBuf>,
+    /// A folder where the server of a command gets a socket, for whoever the other side lets in there.
+    #[serde(default)]
+    apps: Option<PathBuf>,
 }
 
 /// Where one command may write. The program on the other side decides it before the command starts.
@@ -90,6 +98,7 @@ pub struct Confinement {
 pub(crate) struct Confined {
     pub command: Command,
     way_out: Option<WayOut>,
+    way_in: Option<WayIn>,
     /// Open while the command starts, and read by it.
     _open: Vec<File>,
 }
@@ -132,6 +141,9 @@ impl Confinement {
             return Err(invalid("The project and the private folder overlap."));
         }
         let variables = &self.settings;
+        if variables.apps.is_some() && variables.network.is_none() {
+            return Err(invalid("What a command serves needs a network."));
+        }
         for (name, value) in variables.environment.iter().chain(&variables.one_folder) {
             if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
                 return Err(invalid(format!("Invalid variable {name:?} for commands.")));
@@ -167,6 +179,7 @@ impl Confinement {
                 || shows(file)
                 || shows(Path::new("/proc"))
                 || network.is_some_and(shows)
+                || self.settings.apps.as_deref().is_some_and(shows)
                 || mount.write && trust::under(&self.program, &source)
             {
                 return Err(invalid(format!(
@@ -273,6 +286,7 @@ impl Confinement {
         Ok(Confined {
             command,
             way_out: None,
+            way_in: None,
             _open: open,
         })
     }
@@ -300,7 +314,9 @@ impl Confinement {
         stage: &Stage,
         limit: Duration,
         reach: &Reach,
+        port: Option<u16>,
     ) -> io::Result<Confined> {
+        use std::os::fd::AsRawFd;
         let way_out = self.settings.network.as_deref().map(WayOut::open);
         let way_out = way_out.transpose()?;
         let mut more: Vec<OsString> = vec![];
@@ -313,7 +329,17 @@ impl Confinement {
         let mut confined = self.base(limit, &more, reach)?;
         confined.way_out = way_out;
         if confined.way_out.is_some() {
-            confined.command.args([BRIDGE, "--bridge", DOOR, KEY, "--"]);
+            confined.command.args([BRIDGE, "--bridge", DOOR, KEY]);
+            if let Some(port) = port {
+                let apps = self.settings.apps.as_deref();
+                let apps = apps.ok_or_else(|| invalid("Nothing is served here."))?;
+                let (way, door) = WayIn::open(apps, port)?;
+                let number = door.as_raw_fd().to_string();
+                confined.command.args([number, port.to_string()]);
+                confined.way_in = Some(way);
+                confined._open.push(door);
+            }
+            confined.command.arg("--");
         }
         match stage {
             Stage::Direct(args) => confined.command.args(args),
@@ -323,6 +349,25 @@ impl Confinement {
             }
         };
         Ok(confined)
+    }
+
+    /// Why no command may serve an app now, if so.
+    pub(crate) fn serves_no_more(&self) -> Option<String> {
+        let Some(apps) = &self.settings.apps else {
+            return Some("Not started. No port of a command can be opened here.".into());
+        };
+        let names = fs::read_dir(apps).into_iter().flatten().flatten();
+        let names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
+        let served: Vec<_> = names.filter(|name| name.ends_with(".sock")).collect();
+        (served.len() >= SERVE).then(|| {
+            let ids = served.iter().filter_map(|name| name.split('.').next());
+            let mut ids: Vec<_> = ids.collect();
+            ids.sort_unstable();
+            format!(
+                "Not started. {SERVE} commands serve an app already: {}. End one with stop_command.",
+                ids.join(", ")
+            )
+        })
     }
 }
 
@@ -347,6 +392,12 @@ impl Confined {
             way_out.is_some_and(WayOut::is_shut)
         })
     }
+    /// The command goes on under this ID, and what it serves is found by it.
+    pub fn named(&mut self, id: &str) {
+        if let Some(way) = &mut self.way_in {
+            way.named(id);
+        }
+    }
     /// The command is over. Returns what the other side has to say about its connections.
     pub fn end(self) -> Option<String> {
         self.way_out?.close()
@@ -359,6 +410,44 @@ impl crate::tasks::Beside for Confined {
     }
     fn end(self: Box<Self>) -> Option<String> {
         Self::end(*self)
+    }
+}
+
+/// The way to what one command serves. Its socket is gone once this is dropped.
+struct WayIn {
+    socket: PathBuf,
+    port: u16,
+}
+
+impl WayIn {
+    /// The socket is made here and only its open end goes into the sandbox, so a command never finds the
+    /// folder that holds it.
+    fn open(apps: &Path, port: u16) -> io::Result<(Self, File)> {
+        use rustix::io::{FdFlags, fcntl_setfd};
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        let number = BEGUN.fetch_add(1, Ordering::Relaxed);
+        let socket = apps.join(format!("{BEGINS}{number}.{port}.sock"));
+        match fs::remove_file(&socket) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let door = std::os::fd::OwnedFd::from(UnixListener::bind(&socket)?);
+        let way = Self { socket, port };
+        fcntl_setfd(&door, FdFlags::empty())?;
+        Ok((way, door.into()))
+    }
+    fn named(&mut self, id: &str) {
+        let name = self
+            .socket
+            .with_file_name(format!("{id}.{}.sock", self.port));
+        if fs::rename(&self.socket, &name).is_ok() {
+            self.socket = name;
+        }
+    }
+}
+impl Drop for WayIn {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket);
     }
 }
 
@@ -414,16 +503,54 @@ fn read(line: &mut BufReader<UnixStream>) -> io::Result<Value> {
     Ok(serde_json::from_str(&text)?)
 }
 
+/// Runs `serve` for each one that comes, on a thread of its own and for `most` at once.
+fn attends<C: Send + 'static>(
+    mut next: impl FnMut() -> io::Result<C> + Send + 'static,
+    most: usize,
+    serve: impl Fn(C) + Send + Sync + 'static,
+) {
+    use std::sync::{Arc, Mutex};
+    let (open, serve) = (Arc::new(Mutex::new(0usize)), Arc::new(serve));
+    std::thread::spawn(move || {
+        loop {
+            let Ok(client) = next() else {
+                // No room for another file, most likely.
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            {
+                let mut open = open.lock().unwrap_or_else(|broken| broken.into_inner());
+                if *open >= most {
+                    continue;
+                }
+                *open += 1;
+            }
+            let (serve, open) = (serve.clone(), open.clone());
+            std::thread::spawn(move || {
+                serve(client);
+                *open.lock().unwrap_or_else(|broken| broken.into_inner()) -= 1;
+            });
+        }
+    });
+}
+
 /// Inside a command's sandbox: lead programs that speak to a proxy on this computer to the
-/// socket at `door`, and run `command` meanwhile. Returns its exit status.
-pub fn bridge(door: &Path, key: &Path, command: &[OsString]) -> io::Result<i32> {
+/// socket at `door`, and run `command` meanwhile. Whoever comes in at the open socket `served` is led to
+/// that port of the sandbox. Returns the exit status of the command.
+pub fn bridge(
+    door: &Path,
+    key: &Path,
+    served: Option<(std::os::fd::RawFd, u16)>,
+    command: &[OsString],
+) -> io::Result<i32> {
     use std::{
-        net::{Ipv4Addr, TcpListener},
+        net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
         os::unix::process::ExitStatusExt,
-        sync::{Arc, Mutex},
     };
     /// Connections at once. The proxy has the same limit.
     const CONNECTIONS: usize = 16;
+    /// Of a browser that opens what the command serves.
+    const VISITS: usize = 64;
     let [program, args @ ..] = command else {
         return Err(invalid("No command."));
     };
@@ -431,25 +558,24 @@ pub fn bridge(door: &Path, key: &Path, command: &[OsString]) -> io::Result<i32> 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let proxy = format!("http://{}@{}", key.trim(), listener.local_addr()?);
     let door = door.to_owned();
-    std::thread::spawn(move || {
-        let open = Arc::new(Mutex::new(0usize));
-        for client in listener.incoming().flatten() {
-            {
-                let mut open = open.lock().unwrap_or_else(|broken| broken.into_inner());
-                if *open >= CONNECTIONS {
-                    continue;
-                }
-                *open += 1;
-            }
-            let (door, open) = (door.clone(), open.clone());
-            std::thread::spawn(move || {
-                if let Ok(server) = UnixStream::connect(door) {
-                    relay(client, server);
-                }
-                *open.lock().unwrap_or_else(|broken| broken.into_inner()) -= 1;
-            });
+    let next = move || Ok(listener.accept()?.0);
+    attends(next, CONNECTIONS, move |client: TcpStream| {
+        if let Ok(server) = UnixStream::connect(&door) {
+            relay(client, server);
         }
     });
+    if let Some((number, port)) = served {
+        let visits = given(number)?;
+        let next = move || Ok(visits.accept()?.0);
+        attends(next, VISITS, move |client: UnixStream| {
+            // A server that listens on "localhost" may have only one of the two.
+            let server = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .or_else(|_| TcpStream::connect((Ipv6Addr::LOCALHOST, port)));
+            if let Ok(server) = server {
+                relay(client, server);
+            }
+        });
+    }
     let mut run = Command::new(program);
     run.args(args);
     for name in ["http_proxy", "https_proxy", "all_proxy"] {
@@ -465,21 +591,57 @@ pub fn bridge(door: &Path, key: &Path, command: &[OsString]) -> io::Result<i32> 
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
 }
 
+/// The listening socket that this program was started with, which nothing it starts gets.
+fn given(number: std::os::fd::RawFd) -> io::Result<UnixListener> {
+    use rustix::io::{FdFlags, fcntl_setfd};
+    use std::os::fd::{FromRawFd, OwnedFd};
+    if number <= 2 {
+        return Err(invalid("No socket to serve at."));
+    }
+    // SAFETY: Whoever started this program opened the socket under this number for it, and nothing here
+    // took the number before: it was in use from the start.
+    let door = unsafe { OwnedFd::from_raw_fd(number) };
+    fcntl_setfd(&door, FdFlags::CLOEXEC)?;
+    Ok(UnixListener::from(door))
+}
+
+/// Either end of a connection.
+trait End: Read + Write + Send + Sized + 'static {
+    fn copy(&self) -> io::Result<Self>;
+    fn shut(&self, how: Shutdown) -> io::Result<()>;
+}
+impl End for std::net::TcpStream {
+    fn copy(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+    fn shut(&self, how: Shutdown) -> io::Result<()> {
+        self.shutdown(how)
+    }
+}
+impl End for UnixStream {
+    fn copy(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+    fn shut(&self, how: Shutdown) -> io::Result<()> {
+        self.shutdown(how)
+    }
+}
+
 /// Pass bytes both ways until both ends are done.
-fn relay(client: std::net::TcpStream, server: UnixStream) {
-    let Ok((mut from_client, mut to_client)) = client.try_clone().map(|copy| (copy, client)) else {
+fn relay(client: impl End, server: impl End) {
+    let Ok((mut from_client, mut to_client)) = client.copy().map(|copy| (copy, client)) else {
         return;
     };
-    let Ok((mut from_server, mut to_server)) = server.try_clone().map(|copy| (copy, server)) else {
+    let Ok((mut from_server, mut to_server)) = server.copy().map(|copy| (copy, server)) else {
         return;
     };
     let up = std::thread::spawn(move || {
         let _ = pass(&mut from_client, &mut to_server);
-        let _ = to_server.shutdown(Shutdown::Write);
+        let _ = to_server.shut(Shutdown::Write);
     });
     let _ = pass(&mut from_server, &mut to_client);
-    // The proxy has closed: what the client still sends reaches nobody.
-    let _ = to_client.shutdown(Shutdown::Both);
+    // The other end has closed: what the client still sends reaches nobody.
+    let _ = to_client.shut(Shutdown::Both);
     let _ = up.join();
 }
 fn pass(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {

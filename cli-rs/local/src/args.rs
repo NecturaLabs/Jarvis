@@ -48,7 +48,14 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
             &["path", "content"],
         ),
         "run_command" => (
-            &["mode", "command", "background", "timeout_s", "watch"],
+            &[
+                "mode",
+                "command",
+                "background",
+                "timeout_s",
+                "watch",
+                "port",
+            ],
             &["command"],
         ),
         "command_output" => (&["id", "wait_s"], &["id"]),
@@ -84,6 +91,7 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
             "append" | "changed" | "regex" | "match_case" | "background" => value.is_boolean(),
             "timeout_s" => number(1, 600),
             "wait_s" => number(0, 60),
+            "port" => number(1024, 65535),
             "watch" => length(1, 300),
             "context" => number(0, 3),
             "offset" => number(

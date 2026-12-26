@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -873,6 +874,62 @@ def test_a_site_is_handed_over_as_it_was_built_looked_at_or_not(web: Program, fo
     made = {"action": "build", "path": "site", "build": build, "visibility": "private"}
     assert told.turn.site_change == {**made, "title": "Tides"}, _results(model)
     assert told.reply == "The page is built."  # a look at one plain page leaves nothing open
+
+
+APP = """
+import http.server
+
+class App(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"<p>The tide app at " + self.path.encode() + b"</p>")
+
+http.server.HTTPServer(("127.0.0.1", PORT), App).serve_forever()
+"""
+
+
+def test_an_app_that_a_command_serves_is_opened_by_its_own_chat_alone(web: Program) -> None:
+    """Neither this computer's own service on that port is reached, nor another user's app."""
+    with socket.create_server(("127.0.0.1", 0)) as service:
+        service.settimeout(0.2)
+        port = service.getsockname()[1]
+        (web.files() / "app.py").write_text(APP.replace("PORT", str(port)))
+        others = list[str]()
+
+        def beside(_messages: object) -> dict[str, Any]:
+            """Another user asks for the same command while the app runs."""
+            model = ListModel([called("browser_preview", task="b1"), said("There is none.")])
+            web.ask(model, "Look at my app.", who="p2")
+            others.extend(_results(model))
+            return called("browser_preview", "p2", task="b1", path="/moon?full=1")
+
+        serves = called("run_command", command="exec python3 app.py", background=True, port=port)
+        outside = f"curl -s --noproxy '*' -m 2 http://127.0.0.1:{port}/ || echo unreached"
+        model = ListModel(
+            [
+                serves,
+                called("browser_preview", "p1", task="b1"),
+                beside,
+                called("run_command", "c2", command=outside),
+                called("stop_command", "s1", id="b1"),
+                called("browser_preview", "p3", task="b1"),
+                said("It works."),
+            ],
+            scope={"label": "CHANGE"},
+        )
+        told = web.ask(model, "Start the app and look at it.")
+        with pytest.raises(TimeoutError):
+            service.accept()
+    results = _results(model)
+    assert "in the background as b1" in results[0], results
+    assert "Private preview of b1, /:" in results[1], results
+    assert "The tide app at /" in results[1]
+    assert "The tide app at /moon?full=1" in results[2]
+    assert "unreached" in results[3]
+    assert "No background command b1 serves an app now" in results[5]
+    assert "No background command b1 serves an app now" in others[0]
+    assert told.reply == "It works."
 
 
 def test_a_picture_reaches_the_model_and_the_workspace(web: Program) -> None:

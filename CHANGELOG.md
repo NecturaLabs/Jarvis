@@ -19,6 +19,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   first. The page lists what runs, with its newest line and a button to stop it, and says which commands a restart
   cut. After 20 such replies in a row Jarvis waits for you
   ([ADR 0091](docs/adr/0091-commands-run-beside-a-web-chat.md)).
+- In Jarvis Web Jarvis can open an app that needs its server in its private browser, click through it and fix what it finds. The browser reaches that
+  server alone, inside the sandbox of your chat ([ADR 0096](docs/adr/0096-an-app-is-looked-at-through-its-own-socket.md)).
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.
 - In the terminal client Jarvis can copy a file of any kind, up to 50 MB, from your computer to your files in Jarvis Web or

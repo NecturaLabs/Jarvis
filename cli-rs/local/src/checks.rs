@@ -377,6 +377,19 @@ impl Local {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn serves_no_more(&self) -> Option<String> {
+        let rules = self.confinement.as_ref().filter(|_| self.keeps);
+        rules.map_or_else(
+            || Some("Not started. No port of a command can be opened here.".into()),
+            |rules| rules.serves_no_more(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn serves_no_more(&self) -> Option<String> {
+        Some("Not started. No port of a command can be opened here.".into())
+    }
+
     pub(crate) fn command(
         &mut self,
         args: &Value,
@@ -407,7 +420,14 @@ impl Local {
             ));
         }
         let mut stages = parse(script, check)?;
-        let background = args["background"] == true && self.keeps;
+        let port = args["port"].as_u64().and_then(|it| u16::try_from(it).ok());
+        if port.is_some()
+            && let Some(why) = self.serves_no_more()
+        {
+            return Err(Error::blocked("port", &why));
+        }
+        // Who asks for a port wants the server to go on.
+        let background = (args["background"] == true || port.is_some()) && self.keeps;
         let watch = args["watch"].as_str().map(tasks::pattern).transpose()?;
         if background && let Some(why) = self.tasks().full() {
             return Err(Error::blocked("background_full", &why));
@@ -419,6 +439,7 @@ impl Local {
             watch: watch.as_ref(),
             private,
             limit: asked.unwrap_or(self.timeout).min(self.longest),
+            port,
         };
         let mut simple = false;
         if needs_preview {

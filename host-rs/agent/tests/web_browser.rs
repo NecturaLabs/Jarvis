@@ -235,6 +235,25 @@ fn a_preview_that_closed_by_itself_is_opened_again_for_a_look() {
 }
 
 #[test]
+fn an_app_that_a_command_serves_is_named_by_its_command() {
+    let web = Web::new();
+    let app = json!({"task": "b1", "path": "/idle/login"});
+    let page = web.call("browser_preview", &app).unwrap();
+    let head = "Private preview of b1, /index.html: Tides";
+    assert!(page.is_ok && page.text.contains(head), "{}", page.text);
+    // One that closed by itself is that of the command again, no folder.
+    let look = web.act(&json!({"action": "observe"})).unwrap();
+    assert!(look.text.contains(head), "{}", look.text);
+    let folder = web.preview("site");
+    assert!(folder.text.contains("Private static preview"));
+    let none = web.call("browser_preview", &json!({})).unwrap_err();
+    assert_eq!(
+        none.why,
+        "Give the path of a page, or the task that serves one."
+    );
+}
+
+#[test]
 fn an_input_whose_result_cannot_be_checked_is_uncertain() {
     let web = Web::new();
     web.preview("blind");

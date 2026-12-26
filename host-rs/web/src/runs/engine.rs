@@ -216,7 +216,7 @@ impl Programs for Here {
         })
     }
 
-    fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts {
+    fn tools(&self, asked: &TurnAsked, apps: PathBuf, said: OwnedFd) -> Starts {
         let (tools, engine) = (self.tools.clone(), self.engine.as_ref().ok().cloned());
         let (profile, workspace) = (asked.profile.clone(), asked.workspace.clone());
         let timezone = asked.timezone.clone();
@@ -224,7 +224,8 @@ impl Programs for Here {
             (Tooling::Command(command), _) => Ok(parts(command.clone())),
             (Tooling::Toolbox(tools), Some(engine)) => {
                 let Lent { computer, view, .. } = &*engine.lent;
-                let mut command = tools.command(&profile, &workspace, &timezone, computer, view)?;
+                let mut command =
+                    tools.command(&profile, &workspace, &apps, &timezone, computer, view)?;
                 engine.of.scopes(&mut command);
                 Ok(command)
             }

@@ -27,6 +27,7 @@ from jarvis_host.pc.workspace import sandbox_files
 from jarvis_host.reader.sites import may_reach
 from jarvis_host.speechproc import wire
 from jarvis_host.web.browser import BrowserError, Element, UncertainActionError
+from jarvis_host.web.liveapp import open_app
 from jarvis_host.web.preview import open_preview
 
 if TYPE_CHECKING:
@@ -200,6 +201,16 @@ class _Session:
         if asked is None:
             root = ups.browsing.root
             self.browser = make(ups.browsing.program, root, idle_close_s=question["idle"])
+            return
+        if asked.get("task"):  # without one, a folder is meant
+            self.browser, self.address = open_app(
+                asked["task"],
+                asked["path"],
+                ups.browsing.program,
+                Path(asked["root"]),
+                idle_close_s=question["idle"],
+                make=make,
+            )
             return
         files = FilesConfig.model_validate(asked["files"])
         self.browser, self.address = open_preview(

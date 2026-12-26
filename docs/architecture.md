@@ -125,6 +125,7 @@ See [Web tools](reference/web-tools.md).
 | `web/browser.py` | `Browser`: one agent-browser session. | Run page scripts or download. |
 | `web/browserops.py` | `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py`, `web/inspection.py` | `FolderServer`: a folder on loopback. | Serve outside the folder. |
+| `web/liveapp.py` | `open_app`: a browser for an app that a command of a Web chat serves, through the socket of that command. | Dial a port of this computer. |
 | `web/outgoing.py` | Which addresses may be opened. | Name what it refused. |
 | `web/reddit.py` | A thread's ID by its address. | |
 | `media/`: `download.py`, `watch.py` | Videos: who may ask; the speech in one. | Reach what it may not |

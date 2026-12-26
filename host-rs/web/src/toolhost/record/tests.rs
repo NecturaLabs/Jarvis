@@ -322,6 +322,27 @@ fn a_preview_stays_while_other_files_change() -> Result<()> {
 }
 
 #[test]
+fn an_app_that_a_command_serves_is_looked_at_while_files_change() -> Result<()> {
+    let mut turn = Turn::new(&[("demo/index.html", "ok")])?;
+    let looks = json!({"action": "observe"});
+    let served = json!({"task": "b1", "path": "/login"});
+    turn.call(PREVIEWS, served.clone(), seen(page("b1-4000"), true))
+        .unwrap();
+    turn.put("demo/index.html", "changed")?;
+    let look = seen(page("b1-4000"), true);
+    assert!(turn.call(ACTS, looks.clone(), look.clone()).is_ok());
+    assert!(!turn.record.looked_beside("demo"));
+    // One that did not open is none, and a folder after it is held to its files again.
+    let lost = Err(No::new(Why::Refused, "Nothing answers.", ""));
+    assert!(turn.brings(PREVIEWS, served, lost).is_err());
+    assert!(turn.call(ACTS, looks.clone(), look.clone()).is_err());
+    turn.preview("demo", "a").unwrap();
+    turn.put("demo/index.html", "again")?;
+    assert!(turn.call(ACTS, looks, look).is_err());
+    Ok(())
+}
+
+#[test]
 fn a_download_of_the_server_counts_as_a_change() -> Result<()> {
     let mut turn = Turn::new(&[("demo/index.html", "Demo")])?;
     turn.record.fetched("demo/index.html", "refused");

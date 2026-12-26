@@ -15,7 +15,9 @@ use crate::{
 pub fn given(name: &str, ask: &Ask<'_>, limits: &Limits, has: &impl Fn(&str) -> bool) -> Given {
     let there = ask.there;
     let given = match name {
-        "about_jarvis" | "browser_act" | "browser_open" => json!({"web": ask.is_web()}),
+        "about_jarvis" | "browser_act" | "browser_open" | "browser_preview" => {
+            json!({"web": ask.is_web()})
+        }
         "artifact_create" => {
             let categories = names("choices.artifact_category").filter(|name| *name != "html");
             json!({"categories": categories.collect::<Vec<_>>()})

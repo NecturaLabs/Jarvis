@@ -302,7 +302,15 @@ pub fn schemas(
         // defines waits for that only if it can be loaded.
         let loads = !settings.denies("use_tools");
         if group == "core" || (name == "read_guide" && loads) || (!own && !loads) {
-            active.push(tool["schema"].clone());
+            let mut schema = tool["schema"].clone();
+            if own
+                && name == "run_command"
+                && !abilities.live_apps
+                && let Some(fields) = schema["function"]["parameters"]["properties"].as_object_mut()
+            {
+                fields.remove("port");
+            }
+            active.push(schema);
         } else if loads {
             if !groups.contains(&group) {
                 groups.push(group);

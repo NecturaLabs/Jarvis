@@ -555,6 +555,7 @@ class BrowserOps:
                     Operation.of(
                         "browser_preview",
                         self.preview,
+                        {"web": False},
                     )
                 ]
                 if self._start_preview is not None

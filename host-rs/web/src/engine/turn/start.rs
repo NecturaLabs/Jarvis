@@ -245,6 +245,9 @@ impl Start<'_> {
             .collect();
         let pictures: Vec<_> = self.pictures.iter().map(data_url).collect();
         let prompt = said.get("prompt").and_then(Value::as_str).unwrap_or("");
+        let there = said.get("tools").and_then(Value::as_array);
+        let mut there = there.into_iter().flatten().filter_map(name);
+        let has_preview = there.any(|name| name == "browser_preview");
         let known = |name: &str| self.known.get(name).cloned();
         let meta = known("token_ratio").map(|ratio| ("token_ratio", ratio));
         let mut line = json!({
@@ -265,6 +268,8 @@ impl Start<'_> {
                 "unattended": true,
                 "waits": true,
                 "wakes": true,
+                // Only a preview opens what a command serves.
+                "live_apps": has_preview,
                 "streams": true,
                 "steps": true,
                 "shown": true,

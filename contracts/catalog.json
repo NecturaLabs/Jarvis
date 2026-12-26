@@ -610,6 +610,12 @@
                 "minLength": 1,
                 "maxLength": 300,
                 "description": "With background: tell you of each line that matches this regular expression, such as error|listening on"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535,
+                "description": "For a server that goes on in the background: its port on 127.0.0.1. browser_preview then opens the app by this command's ID"
               }
             },
             "required": [

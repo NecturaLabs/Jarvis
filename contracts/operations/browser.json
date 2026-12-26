@@ -56,6 +56,12 @@
         "type": "object",
         "properties": {
           "path": {"type": "string", "minLength": 1, "maxLength": 1000},
+          "task": {
+            "$when": "web",
+            "type": "string",
+            "maxLength": 7,
+            "description": "ID of the background command, started with a port, that serves the app; path is then the address on it, such as /login"
+          },
           "part": {
             "type": "integer",
             "minimum": 1,
@@ -63,12 +69,12 @@
             "description": "Which part of the page, counted from 1 at the top"
           }
         },
-        "required": ["path"],
+        "required": [{"$when": "!web", "$say": "path"}],
         "additionalProperties": false
       },
       "summary": "preview {path|that page}",
       "web": {
-        "description": "Inspect a local static build folder or page. This is an internal preview."
+        "description": "Inspect a local static build folder or page, or with task an app that a background command serves. This is an internal preview."
       },
       "side_effect": false
     },

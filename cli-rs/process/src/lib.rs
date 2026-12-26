@@ -124,13 +124,19 @@ fn gain_nothing() -> Result<(), Refused> {
 /// Not for anyone to call: a command with a network starts through this, inside its sandbox.
 #[cfg(target_os = "linux")]
 fn bridge(args: Vec<std::ffi::OsString>) -> ExitCode {
-    let [door, key, dashes, command @ ..] = args.as_slice() else {
-        return ExitCode::from(2);
+    let number = |text: &std::ffi::OsString| text.to_str()?.parse().ok();
+    let (door, key, served, command) = match args.as_slice() {
+        [door, key, dashes, command @ ..] if dashes == "--" => (door, key, None, command),
+        [door, key, open, port, dashes, command @ ..] if dashes == "--" => {
+            let port = number(port).and_then(|port| u16::try_from(port).ok());
+            let Some(served) = number(open).zip(port) else {
+                return ExitCode::from(2);
+            };
+            (door, key, Some(served), command)
+        }
+        _ => return ExitCode::from(2),
     };
-    if dashes != "--" {
-        return ExitCode::from(2);
-    }
-    match confined::bridge(door.as_ref(), key.as_ref(), command) {
+    match confined::bridge(door.as_ref(), key.as_ref(), served, command) {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Err(error) => {
             eprintln!(

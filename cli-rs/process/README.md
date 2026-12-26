@@ -36,6 +36,7 @@ start if that fails. Linux only.
 | `filter` | The path of a compiled seccomp filter, as `bwrap --seccomp` reads it |
 | `open_files` | How many files a program may have open |
 | `network` | Optional: the path of a Unix socket where the other side opens a way out |
+| `apps` | Optional, with `network`: an empty folder for the sockets of what commands serve |
 
 The process connects to `network` once for each command. The other side answers with one line,
 `{"socket": NAME, "key": NAME}`: two files beside that socket, a Unix socket that speaks HTTP proxy and its
@@ -43,6 +44,11 @@ The process connects to `network` once for each command. The other side answers 
 side of the connection. The other side closes the way out and answers `{"note": TEXT}`. The model reads that text
 beside the command's output, or nothing if it is empty. If the other side answers before the command is over, the
 process ends the command.
+
+With `apps` and the ability `live_apps`, `run_command` takes a `port` for a server in the background. The process puts a Unix socket named
+`ID.PORT.sock` in that folder, such as `b1.5173.sock`, and leads whoever connects there to the port inside the command's
+sandbox. It goes when the command ends. Two commands of a chat may have one at a time, and no command sees the folder
+([ADR 0096](../../docs/adr/0096-an-app-is-looked-at-through-its-own-socket.md)).
 
 ## The line
 

@@ -72,7 +72,7 @@ use super::{
     model::Client,
     network::Network,
     rooms::{self, Order, Room, Rooms, Showing, Stays},
-    sandbox::{Cut, Prepared},
+    sandbox::{APPS, Cut, Prepared},
     tools::{Answers, Object, Said, Starts, Tools},
     transcript::Picture,
 };
@@ -246,7 +246,7 @@ pub trait Programs: Send + Sync {
     /// Makes the sandbox of the engine. `deny` is what the user shut.
     fn engine(&self, asked: &TurnAsked, deny: Vec<String>) -> Later<'_, anyhow::Result<Prepared>>;
     /// What starts the tools beside it, with `said` as their standard error.
-    fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts;
+    fn tools(&self, asked: &TurnAsked, apps: PathBuf, said: OwnedFd) -> Starts;
     /// Where the Python modules of what reads pages for the tools are.
     fn modules(&self) -> Option<PathBuf>;
 }
@@ -734,7 +734,8 @@ impl<'a> Run<'a> {
             allowed,
             judge: judge.clone(),
         };
-        let starts = server.programs.tools(asked, tools_say);
+        let apps = stays.prepared.shared.path().join(APPS);
+        let starts = server.programs.tools(asked, apps, tools_say);
         let (tools, tools_said) = self.tools(window, started, starts, answers);
         let beside = Beside::new(
             tools,

@@ -488,6 +488,11 @@ PATH. Public browsing (`browser_open` and `browser_screenshot`) is read-only und
 destination checks and closes when the turn ends. Local tools `browser_preview` and
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
+Jarvis can also try an app that needs its server. It starts the server in the background and names the port, and the
+preview opens the app of that command, its web sockets included. The browser reaches that one server and neither the internet
+nor a port of your computer. Only Jarvis sees this preview, and only in the chat that started the server. Two such servers can run in a chat, and
+each preview ends with its server ([ADR 0096](adr/0096-an-app-is-looked-at-through-its-own-socket.md)).
+
 Questions, plans, ideas and reviews stay in chat unless you request a change or a saved
 result. For new interfaces and redesigns, Jarvis can read one design guide. It covers
 layout, type, contrast, keyboard navigation and motion. React performance advice applies

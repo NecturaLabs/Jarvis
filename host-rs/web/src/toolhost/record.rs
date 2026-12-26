@@ -77,6 +77,8 @@ struct Preview {
     path: String,
     /// The state of its folder, empty when that is not known.
     stamp: String,
+    /// A command serves it, so it always shows what is there now.
+    is_live: bool,
 }
 
 /// One request's work.
@@ -322,14 +324,18 @@ impl Record {
 
     /// Whether the preview shows what is there now.
     fn is_current(&self) -> bool {
-        !self.preview.stamp.is_empty() && self.preview.stamp == self.preview_stamp()
+        self.preview.is_live
+            || !self.preview.stamp.is_empty() && self.preview.stamp == self.preview_stamp()
     }
 
     fn opened(&mut self, args: &Args, run: Run<'_>) -> Result<Done, No> {
-        self.preview = Preview {
-            path: word(args, "path").into(),
-            stamp: String::new(),
-        };
+        self.preview = Preview::default();
+        if !word(args, "task").is_empty() {
+            let page = run(args)?;
+            self.preview.is_live = page.is_ok && page.observed.is_some();
+            return Ok(page);
+        }
+        self.preview.path = word(args, "path").into();
         let stamp = self.preview_stamp();
         let page = run(args)?;
         if page.is_ok && page.observed.is_some() && stamp == self.preview_stamp() {

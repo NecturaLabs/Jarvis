@@ -51,6 +51,9 @@ const PROGRAM: &str = "/jarvis/bin/jarvis-engine";
 const MEDIA: &str = "/opt/media";
 /// The socket of the shared folder through which a command gets out.
 pub const NETWORK: &str = "network.sock";
+/// The folder of the shared one where what a command serves gets its socket. The engine makes it there, and
+/// the request's tools open it.
+pub const APPS: &str = "apps";
 /// The engine's private folder in a profile.
 const PRIVATE: &str = "engine";
 /// Of one command.
@@ -182,6 +185,7 @@ impl Lent {
         fs::write(shared.path().join("commands.json"), commands.to_string())?;
         fs::write(shared.path().join("gitconfig"), GITCONFIG)?;
         fs::write(shared.path().join("hosts"), HOSTS)?;
+        fs::create_dir(shared.path().join(APPS))?;
         Inside::root(profile)?.folder(PRIVATE)?;
         let tmp = self.scratch.open(workspace)?;
         let masks = shut.masks(workspace)?;
@@ -224,6 +228,8 @@ impl Lent {
         line.add(["--bind-fd", &TMP_FD.to_string(), SCRATCH]);
         line.add(["--tmpfs", "/run"]);
         line.mount("--ro-bind", folders.shared, SHARED);
+        let apps = folders.shared.join(APPS);
+        line.mount("--bind", &apps, &format!("{SHARED}/{APPS}"));
         line.mount("--bind", folders.state, STATE);
         line.mount("--bind", folders.workspace, WORKSPACE);
         line.add(masks);
@@ -330,6 +336,7 @@ fn commands_file(places: &[Place], is_there: impl Fn(&str) -> bool) -> Value {
         "filter": format!("{SHARED}/filter"),
         "open_files": OPEN_FILES,
         "network": format!("{SHARED}/{NETWORK}"),
+        "apps": format!("{SHARED}/{APPS}"),
     })
 }
 

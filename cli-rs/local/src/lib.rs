@@ -721,6 +721,7 @@ impl Local {
         if name == "run_command"
             && args["mode"] == "check"
             && (args["background"] == true
+                || !args["port"].is_null()
                 || args["command"].as_str().is_some_and(checks::needs_shell))
         {
             shell = args.clone();

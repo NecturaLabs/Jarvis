@@ -35,6 +35,8 @@ const SEEN: [&str; 8] = [
     "state/jarvis/checks",
     "state/jarvis/transcripts",
 ];
+/// Where the reader finds what the commands of this chat serve, and those of no other chat.
+const SERVED: &str = "/run/apps";
 /// The most that a folder in memory may hold.
 const IN_MEMORY: &str = "134217728";
 
@@ -55,11 +57,13 @@ pub struct Toolbox {
 }
 
 impl Toolbox {
-    /// The command that starts the tools for a request.
+    /// The command that starts the tools for a request. `apps` is the folder where the commands of its chat
+    /// serve.
     pub fn command(
         &self,
         profile: &Path,
         workspace: &Path,
+        apps: &Path,
         timezone: &str,
         computer: &Computer,
         view: &View,
@@ -105,6 +109,7 @@ impl Toolbox {
             line.add(["--size", IN_MEMORY, "--tmpfs", place]);
         }
         line.add(["--tmpfs", "/run"]);
+        line.mount("--ro-bind-try", apps, SERVED);
         for folder in seen {
             line.mount(
                 "--bind",
@@ -179,7 +184,8 @@ mod tests {
             };
             let view = View::default();
             let toolbox = toolbox(case["all"] == true);
-            let command = toolbox.command(&profile, Path::new("/files"), "", &computer, &view)?;
+            let (files, apps) = (Path::new("/files"), Path::new("/shared/apps"));
+            let command = toolbox.command(&profile, files, apps, "", &computer, &view)?;
             let here = text(place.path().as_os_str());
             let command: Vec<_> = command
                 .iter()
@@ -188,7 +194,7 @@ mod tests {
             assert_eq!(serde_json::json!(command), case["command"]);
             assert!(profile.join("state/jarvis/transcripts/pictures").is_dir());
             let zone = "Asia/Tokyo";
-            let there = toolbox.command(&profile, Path::new("/files"), zone, &computer, &view)?;
+            let there = toolbox.command(&profile, files, apps, zone, &computer, &view)?;
             let there: Vec<_> = there.iter().map(|it| text(it)).collect();
             assert!(there.windows(3).any(|it| it == ["--setenv", "TZ", zone]));
         }
@@ -206,7 +212,14 @@ mod tests {
         };
         let view = View::default();
         let command = |toolbox: &Toolbox| {
-            toolbox.command(place.path(), Path::new("/files"), "", &computer, &view)
+            toolbox.command(
+                place.path(),
+                Path::new("/files"),
+                Path::new("/apps"),
+                "",
+                &computer,
+                &view,
+            )
         };
         let elsewhere = Toolbox {
             contracts: "/etc".into(),

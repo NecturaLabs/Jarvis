@@ -60,7 +60,7 @@ impl Programs for Scripts {
         })
     }
 
-    fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts {
+    fn tools(&self, asked: &TurnAsked, _apps: PathBuf, said: OwnedFd) -> Starts {
         let told = asked.profile.join("told");
         let script = format!("TOLD='{}'\n{}", told.display(), self.tools);
         Box::new(move || Box::pin(async move { sandbox::start(&shell(&script), None, said).await }))

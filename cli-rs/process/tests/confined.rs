@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    os::unix::net::UnixListener,
+    os::unix::net::{UnixListener, UnixStream},
     path::Path,
     process::{Child, ChildStdout, Command, Output, Stdio},
     time::{Duration, Instant},
@@ -92,6 +92,15 @@ impl Place {
         engine.say(start(false));
         engine
     }
+    /// One that has no request yet.
+    fn waiting(&self) -> Engine {
+        let mut process = self.command().spawn().unwrap();
+        let lines = BufReader::new(process.stdout.take().unwrap());
+        let mut engine = Engine { process, lines };
+        engine.say(json!({"type":"hello","versions":[2]}));
+        engine.next("hello");
+        engine
+    }
     /// The same, where this side decides on each edit and command first.
     fn start_checked(&self) -> Engine {
         let mut process = self.command().spawn().unwrap();
@@ -133,6 +142,7 @@ impl Engine {
             }
             let message: Value = serde_json::from_str(&line).unwrap();
             assert_ne!(message["type"], never, "{message}");
+            assert_ne!(message["type"], "error", "{message}");
             if message["type"] == kind {
                 return message;
             }
@@ -688,4 +698,152 @@ fn a_stop_while_the_other_side_decides_runs_nothing() {
     engine.say(json!({"type":"checked","request":"r1","id":asked["id"],"ok":true}));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!place.at("project/began").exists());
+}
+
+/// Asks the server at a socket for a page, as the browser's proxy does.
+fn page(socket: &Path) -> String {
+    let Ok(mut line) = UnixStream::connect(socket) else {
+        return "no socket".into();
+    };
+    let wait = Some(std::time::Duration::from_secs(10));
+    line.set_read_timeout(wait).unwrap();
+    let mut said = String::new();
+    let _ = line.write_all(b"GET /tide HTTP/1.0\r\n\r\n");
+    let _ = line.read_to_string(&mut said);
+    said
+}
+fn sockets(apps: &Path) -> Vec<String> {
+    let names = std::fs::read_dir(apps).unwrap().map(|entry| {
+        let name = entry.unwrap().file_name();
+        name.into_string().unwrap()
+    });
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names
+}
+
+/// The other side's end of the network for commands that never use it.
+fn ways_out(place: &mut Place) {
+    let folder = place.at("network");
+    std::fs::create_dir(&folder).unwrap();
+    let control = UnixListener::bind(folder.join("control")).unwrap();
+    place.commands["network"] = json!(folder.join("control"));
+    std::thread::spawn(move || {
+        for (number, line) in control.incoming().flatten().enumerate() {
+            let (door, key) = (format!("{number}.sock"), format!("{number}.key"));
+            let way = UnixListener::bind(folder.join(&door)).unwrap();
+            std::fs::write(folder.join(&key), "jarvis:key\n").unwrap();
+            let mut line = line;
+            writeln!(line, "{}", json!({"socket":door,"key":key})).unwrap();
+            std::thread::spawn(move || {
+                let _ = line.read(&mut [0; 16]);
+                let _ = writeln!(line, "{}", json!({"note":""}));
+                drop(way);
+            });
+        }
+    });
+}
+
+fn apps_are_opened() -> Value {
+    json!({"abilities":{"channel":"web","outside":"web","wakes":true,"live_apps":true}})
+}
+
+/// Says that this chat's tools open what a command serves.
+fn serving(place: &mut Place) -> std::path::PathBuf {
+    let apps = place.at("apps");
+    std::fs::create_dir(&apps).unwrap();
+    place.commands["apps"] = json!(apps);
+    apps
+}
+
+#[test]
+fn what_a_command_serves_is_reached_at_its_own_socket_until_it_ends() {
+    if !sandboxes() {
+        return;
+    }
+    let mut place = Place::new();
+    let apps = serving(&mut place);
+    ways_out(&mut place);
+    // A service of this computer on the port that the command names.
+    let here = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = here.local_addr().unwrap().port();
+    let mut engine = place.waiting();
+    let serves = apps_are_opened();
+    engine.say(keeping(1, serves.clone()));
+    // It can neither find the folder of the sockets nor what it was started with.
+    let command = format!(
+        "ls -l {} /proc/self/fd 2>&1; mkdir -p www; echo high > www/tide; cd www; exec python3 -u -m http.server --bind 127.0.0.1 {port}",
+        apps.display()
+    );
+    let args = json!({"command":command,"background":true,"port":port});
+    let (first, _) = does(&mut engine, "r1", "run_command", &args);
+    assert!(first.contains("in the background as b1"), "{first}");
+    let socket = apps.join(format!("b1.{port}.sock"));
+    assert_eq!(sockets(&apps), [format!("b1.{port}.sock")]);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut said = page(&socket);
+    while !said.contains("high") && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        said = page(&socket);
+    }
+    assert!(said.ends_with("high\n"), "{said}");
+    here.set_nonblocking(true).unwrap();
+    assert!(
+        here.accept().is_err(),
+        "a service of this computer was reached"
+    );
+
+    engine.say(keeping(2, serves.clone()));
+    let id = json!({"id":"b1"});
+    let (told, _) = does(&mut engine, "r2", "command_output", &id);
+    let seen = format!("{first}{told}");
+    assert!(seen.contains("No such file or directory"), "{seen}");
+    assert!(!seen.contains("socket:"), "{seen}");
+
+    // The next request still has it, and two are the most.
+    engine.say(keeping(3, serves.clone()));
+    let other = json!({"command":"sleep 60","port":4000});
+    let (said, _) = does(&mut engine, "r3", "run_command", &other);
+    assert!(said.contains("in the background as b2"), "{said}");
+    assert_eq!(
+        page(&apps.join("b2.4000.sock")),
+        "",
+        "nothing listens there"
+    );
+    engine.say(keeping(4, serves.clone()));
+    let (said, _) = does(&mut engine, "r4", "run_command", &other);
+    assert!(said.contains("serve an app already: b1, b2"), "{said}");
+    engine.say(keeping(5, serves));
+    let (said, _) = does(&mut engine, "r5", "stop_command", &id);
+    assert!(said.contains("stopped"), "{said}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while socket.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(sockets(&apps), ["b2.4000.sock"]);
+}
+
+#[test]
+fn no_port_is_opened_where_the_other_side_named_no_folder_for_it() {
+    if !sandboxes() {
+        return;
+    }
+    let mut place = Place::new();
+    let mut engine = place.waiting();
+    engine.say(keeping(1, apps_are_opened()));
+    let args = json!({"command":"sleep 60","port":4000});
+    let (said, _) = does(&mut engine, "r1", "run_command", &args);
+    assert!(
+        said.contains("No port of a command can be opened here"),
+        "{said}"
+    );
+    drop(engine);
+    // A command that could see the folder could take another's place in it.
+    let apps = serving(&mut place);
+    assert!(place.refused().contains("needs a network"));
+    place.commands["network"] = json!(place.at("network"));
+    let mounts = place.commands["mounts"].as_array_mut().unwrap();
+    mounts.push(json!({"from":apps,"to":"/opt/apps"}));
+    let said = place.refused();
+    assert!(said.contains("Commands must not get"), "{said}");
 }

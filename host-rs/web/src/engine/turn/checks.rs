@@ -69,7 +69,7 @@ impl Decides {
             return no(&why, "blocked");
         }
         if name == RUN
-            && args.get("background") == Some(&true.into())
+            && (args.get("background") == Some(&true.into()) || args.contains_key("port"))
             && !self.rooms.has_room(&self.key)
         {
             return no(FULL, "blocked");

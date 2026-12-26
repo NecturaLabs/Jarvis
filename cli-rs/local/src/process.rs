@@ -373,6 +373,8 @@ pub(crate) struct Way<'a> {
     /// It may hold a password.
     pub private: bool,
     pub limit: Duration,
+    /// Where it serves an app that others may open.
+    pub port: Option<u16>,
 }
 
 /// What a shell or `sqlite3` prints about a part of a script that failed, while the script as a
@@ -480,7 +482,7 @@ impl Local {
             } else {
                 deadline.duration_since(Instant::now())
             };
-            let mut confined = match rules.command(stage, left, &self.reach) {
+            let mut confined = match rules.command(stage, left, &self.reach, way.port) {
                 Ok(ready) => ready,
                 Err(_) => {
                     let mut exit = Exit::stopped("launch_failed", false, "");
@@ -496,6 +498,7 @@ impl Local {
             let result = self.launch(command, way, deadline, cancel, &is_shut);
             drop(is_shut);
             let said = if let Some(id) = &result.task {
+                confined.named(id);
                 self.tasks.0.holds(id, Box::new(confined));
                 None
             } else {

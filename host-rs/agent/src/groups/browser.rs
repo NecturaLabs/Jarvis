@@ -164,8 +164,8 @@ struct State {
 /// What Jarvis Web keeps besides: a preview there may change with each step of the work.
 #[derive(Default)]
 struct OfWeb {
-    /// The path of the preview, to open it again.
-    path: String,
+    /// What the preview shows, to open it again.
+    shows: Option<Shows>,
     /// Which view of it was the last.
     generation: u64,
     /// The references as they are shown, new ones for each view, with those of the browser.
@@ -173,6 +173,15 @@ struct OfWeb {
     shown: u64,
     /// The sites that a call named or that were asked about.
     allowed: HashSet<String>,
+}
+
+/// What a preview shows.
+#[derive(Clone)]
+struct Shows {
+    /// The background command whose server it is. Without one, a folder is shown.
+    task: String,
+    /// A file or a folder, or a path of that server.
+    path: String,
 }
 
 /// What the modes of a conversation share.
@@ -190,7 +199,7 @@ impl Shared {
 
     fn end_preview(&self, state: &mut State) {
         state.preview = None;
-        state.of_web.path.clear();
+        state.of_web.shows = None;
         state.of_web.references.clear();
         self.in_preview.store(false, Ordering::Relaxed);
     }
@@ -392,7 +401,12 @@ impl Browsing {
         let head = if is_preview && self.is_of_web() {
             state.of_web.view(&mut elements);
             let path = split(&address).map(|parts| parts.path).unwrap_or_default();
-            format!("Private static preview {path}: {title}")
+            match &state.of_web.shows {
+                Some(Shows { task, .. }) if !task.is_empty() => {
+                    format!("Private preview of {task}, {path}: {title}")
+                }
+                _ => format!("Private static preview {path}: {title}"),
+            }
         } else if title.is_empty() {
             say("page", &[("address", &address)])
         } else {
@@ -508,15 +522,15 @@ impl Browsing {
 
     /// Opens a preview again that the browser closed because nobody used it. Nothing is done twice in it.
     fn reopened(&self, asked: &Asked<'_>, state: &mut State) -> Result<(), Failed> {
-        let is_idle = self.is_of_web()
-            && state.preview.is_some()
-            && !state.of_web.path.is_empty()
-            && self.view(asked, state).is_none();
-        if is_idle {
-            let path = state.of_web.path.clone();
-            if !self.previewed(asked, state, &path, 1)?.is_ok {
-                return Err(failed("The current preview could not be reopened.".into()));
-            }
+        if !self.is_of_web() || state.preview.is_none() {
+            return Ok(());
+        }
+        let shows = state.of_web.shows.clone();
+        if let Some(shows) = shows
+            && self.view(asked, state).is_none()
+            && !self.previewed(asked, state, shows, 1)?.is_ok
+        {
+            return Err(failed("The current preview could not be reopened.".into()));
         }
         Ok(())
     }
@@ -671,31 +685,36 @@ impl Browsing {
 
     fn preview(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let mut state = self.shared.state();
-        self.previewed(
-            asked,
-            &mut state,
-            text(asked.args, "path"),
-            part(asked.args),
-        )
+        let shows = Shows {
+            task: text(asked.args, "task").into(),
+            path: text(asked.args, "path").into(),
+        };
+        if shows.task.is_empty() && shows.path.is_empty() {
+            return Err(failed(
+                "Give the path of a page, or the task that serves one.".into(),
+            ));
+        }
+        self.previewed(asked, &mut state, shows, part(asked.args))
     }
 
     fn previewed(
         &self,
         asked: &Asked<'_>,
         state: &mut State,
-        path: &str,
+        shows: Shows,
         part: usize,
     ) -> Result<Done, Failed> {
         self.shared.end_preview(state);
         let mut files = self.files.clone();
         let files = files.as_mut().ok_or_else(|| failed(say("away", &[])))?;
-        files["path"] = path.into();
+        files["path"] = shows.path.as_str().into();
+        files["task"] = shows.task.as_str().into();
         let begun = self.begun(asked, Some(files));
         let (open, address) = begun.map_err(|trouble| trouble.of("unpreviewed"))?;
         let origin = origin(&address).unwrap_or_default();
         state.preview = Some((open, origin));
         self.shared.in_preview.store(true, Ordering::Relaxed);
-        state.of_web.path = path.into();
+        state.of_web.shows = Some(shows);
         let opens = json!({"do": "open", "url": address});
         let page = match self.seen(asked, state, opens, false) {
             Ok(view) => {

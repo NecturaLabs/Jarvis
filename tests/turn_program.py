@@ -7,6 +7,7 @@ passes each on to whoever listens, as `turn_front.py` does.
 import base64
 import contextlib
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -141,13 +142,15 @@ class _Ask:
             "todos": turn.todos if turn else None,
         }
 
-    def _tools(self) -> list[str]:
-        """The command of the tools beside the engine."""
+    def _tools(self) -> dict[str, object]:
+        """How the tools beside the engine are started: as the server does, or by a command."""
         if isinstance(INSTEAD.tools, list):
-            return INSTEAD.tools
+            return {"command": INSTEAD.tools}
         toolbox = turn_front.toolbox(self.setup.agent_browser, WEB)
+        if INSTEAD.tools is None and INSTEAD.engine is None:
+            return {"toolbox": toolbox}
         real = tools_command(toolbox, self.profile, self.workspace, PROGRAM)
-        return real if INSTEAD.tools is None else INSTEAD.tools(real)
+        return {"command": real if INSTEAD.tools is None else INSTEAD.tools(real)}
 
     def server(self, address: str) -> dict[str, object]:
         """What this server has. The model is asked at `address`."""
@@ -156,7 +159,7 @@ class _Ask:
         program = {
             "engine": str(sandbox.program),
             "pillow": str(Path(PIL.__file__).parent),
-            "packages": [],
+            "packages": [sys.prefix],
             "rea": None,
             "is_scoped": False,  # it only limits the memory, and a test has no systemd
         }
@@ -165,7 +168,7 @@ class _Ask:
             "engine": {"program": program}
             if INSTEAD.engine is None
             else {"command": [*INSTEAD.engine]},
-            "tools": {"command": self._tools()},
+            "tools": self._tools(),
             "modules": str(Path(jarvis_host.__file__).parents[1]),
             "model": {
                 "address": address,
