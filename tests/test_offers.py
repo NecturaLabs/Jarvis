@@ -40,10 +40,10 @@ def test_a_rule_with_an_unknown_word_is_noticed() -> None:
             {"sing", "stay_quiet", "pc_watch", "media_download"},
             {"todo_write", "show_image"},
         ),
-        ("ask", {"stay_quiet", "weather"}, {"sing", "media_download", "site_manage"}),
+        ("ask", {"stay_quiet", "weather"}, {"sing", "media_download", "site_change"}),
         ("speech-test", {"set_voice"}, {"sing", "media_download"}),
-        ("web", {"site_manage", "create_document", "show_image"}, {"pc_volume", "schedule_add"}),
-        (None, {"sing", "media_download"}, {"site_manage", "redact_pdf"}),
+        ("web", {"site_change", "create_document", "show_image"}, {"pc_volume", "schedule_add"}),
+        (None, {"sing", "media_download"}, {"site_change", "redact_pdf"}),
     ],
 )
 def test_each_front_has_what_it_can_use(front: str | None, has: set[str], lacks: set[str]) -> None:

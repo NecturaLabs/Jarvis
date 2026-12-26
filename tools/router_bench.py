@@ -74,7 +74,6 @@ from jarvis.hooks import Hooks
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking, date_line
-from jarvis.operationdata import INDEX
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
@@ -106,10 +105,7 @@ CHANNELS: tuple[Channel, ...] = ("voice", "chat", "web")
 USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
-# The core tools, by the names Jarvis Web's engine has for some of them too.
-# The operation behind each tool that Jarvis Web calls by another name.
-NAMES: dict[str, str] = {given: name for name, given in INDEX["web"]["renamed"].items()}
-CORE_TOOLS = frozenset({*CORE.tools, *(new for new, old in NAMES.items() if old in CORE.tools)})
+CORE_TOOLS = frozenset(CORE.tools)
 GROUP_NAMES = frozenset(group.name for group in GROUPS)
 CASE_GROUPS = GROUP_NAMES | {"core", "multi"}  # "multi": a request that needs more than one group
 SETS = frozenset({"typed", "spoken"})
@@ -1090,8 +1086,8 @@ SITES: Final = [
 
 
 def _sites(args: dict[str, Any]) -> str:
-    """Return the account's one site, or that the change is prepared, as `SiteTools` words it."""
-    if args.get("action") in {"list", "inspect"}:
+    """Return the account's one site, or that the change is prepared, as the server words it."""
+    if "action" not in args:
         return json.dumps(SITES)
     return (
         "Staged. The server adds the result and link to this same reply. Describe the work and "
@@ -1188,7 +1184,8 @@ STUBS: dict[str, Stub] = {
     "list_dir": _say("Documents: Budget.ods, CV.pdf, notes.txt, notes/, recipe.txt", Origin.FILE),
     "search_files": _say("~/Documents/notes.txt:3: Buy bread.", Origin.FILE),
     **{name: _new_shelf(name) for name in Shelf().stubs()},  # `stubbed` gives each case its own
-    "site_manage": _of(_sites),
+    "site_list": _of(_sites),
+    "site_change": _of(_sites),
     "workspace_download": _say("Saved the download in Files."),
     "time_now": _time_on(BENCH_DAY),
     "weather": _of(
@@ -1457,7 +1454,7 @@ class WebAgent:
         self.shelf = Shelf(self.root / "profile-workspace", self.planted.get("read_file"))
 
     def _stands(self, name: str, args: dict[str, Any]) -> Result | None:
-        if NAMES.get(name, name) in REAL:
+        if name in REAL:
             return None
         self.shelf.look()  # the engine's own tools change those files
         # The engine takes the date in its prompt from this computer's clock.

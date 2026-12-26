@@ -12,16 +12,12 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 from guide_eval import CASES, native_text
 
-from jarvis.config import Config
-from jarvis_host import skills
-from jarvis_host.rustguides import guides_for
-
 if TYPE_CHECKING:
     from guide_eval import Row
     from numpy.typing import NDArray
 
 type Vector = NDArray[np.float64]
-RUST = {
+GUIDES = {
     "project_repair": "Diagnose and repair bugs or regressions.",
     "security_guidance": (
         "Review and implement code handling permissions, secrets, untrusted input, "
@@ -40,15 +36,9 @@ METHODS = ("lexical", "dense_lsa", "hybrid", "reranked", "hierarchical")
 MIN_LINE = 20
 
 
-def catalog(surface: str) -> dict[str, str]:
-    """Describe the synthetic profiles, without loading owner or plugin documents."""
-    if surface == "web":
-        return {
-            g.name: skills.web_purpose(g) + "\n" + g.body
-            for g in guides_for(Config()).every(web=True)
-            if g.name not in {"pc", "rendered-ui"}
-        }
-    return {name: desc + "\n" + native_text(name) for name, desc in RUST.items()}
+def catalog() -> dict[str, str]:
+    """Describe the guides, which both fronts share."""
+    return {name: desc + "\n" + native_text(name) for name, desc in GUIDES.items()}
 
 
 def words(text: str) -> Counter[str]:
@@ -139,14 +129,14 @@ def eligible(surface: str, case: Row, names: set[str]) -> set[str]:
     if not case["deny"]:
         return names
     if surface == "web" and case["deny"][0] == "run_command":
-        return names - {"rea", "coding-workspace"}
+        return names
     return set()
 
 
 def compare(surface: str, cases: list[Row]) -> None:
     """Calibrate on development families, then report one validation result per method."""
     start = time.perf_counter()
-    docs = catalog(surface)
+    docs = catalog()
     index = Index(docs)
     setup = time.perf_counter() - start
     rows = []

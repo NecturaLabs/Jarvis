@@ -101,3 +101,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0091](0091-commands-run-beside-a-web-chat.md) | Keep the engine of a Web chat while its commands run, and let their end begin a turn (extends 0090) | accepted |
 | [0092](0092-only-going-public-is-asked-about-on-web.md) | Ask about nothing in Jarvis Web but what others will see (amends 0067) | accepted |
 | [0093](0093-files-are-looked-at-before-they-are-kept.md) | Look at an uploaded file in a sandbox, and keep no programs | accepted |
+| [0094](0094-one-set-of-tools-names-and-guides.md) | Give Jarvis Web and the terminal client the same names, guides and core rules (amends 0024 and 0040 for Web) | accepted |

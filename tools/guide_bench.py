@@ -44,7 +44,8 @@ BASE = "http://127.0.0.1:8080/v1"
 LIMIT = 12
 TITLE_TOKENS = 40  # Native interactive title request.
 LOCAL = {
-    "read_skill",
+    "read_guide",
+    "use_tools",
     "no_action",
     "list_dir",
     "search_files",

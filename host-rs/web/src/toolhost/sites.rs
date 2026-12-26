@@ -1,4 +1,4 @@
-//! The tool for sites. It only says what the server is to do, and the server gets
+//! The tools for sites. They only say what the server is to do, and the server gets
 //! that once the request came to its end.
 //!
 //! What nobody but the user can open just happens. What others see changes only by the user's own words.
@@ -12,6 +12,7 @@ use jarvis_gate::{
     Args, Request,
     web::{STOPPED, UNFINISHED},
 };
+use jarvis_settings::words::strip;
 use jarvis_system::inside::Inside;
 use serde_json::{Value, json};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
@@ -133,47 +134,64 @@ impl Sites {
         }
     }
 
-    /// Lists the sites, shows one, or notes a change of one. The change must be what the user's own words
-    /// ask for, of the site that they mean.
-    pub fn run(
+    pub fn list(&self) -> Done {
+        if self.rows.is_empty() {
+            return Done::of(SAID.at("none_hosted").words());
+        }
+        let mut text = Value::from(self.rows.clone()).to_string();
+        if self.rows.iter().any(|row| row["live"] == false) {
+            text = format!("{text}\n{}", SAID.at("only_live").words());
+        }
+        Done {
+            origin: "file".into(),
+            ..Done::of(text)
+        }
+    }
+
+    /// The site that the model names by its ID, folder, address or title.
+    fn called(&self, name: &str) -> Result<&Value, No> {
+        let name = strip(name);
+        let folder = site_folder(name);
+        let is_titled = |row: &&Value| field(row, "title").to_lowercase() == name.to_lowercase();
+        let of = |is_it: &dyn Fn(&&Value) -> bool| self.rows.iter().filter(is_it).collect();
+        let ways: [Vec<&Value>; 3] = [
+            of(&|row| field(row, "id") == name || field(row, "url") == name),
+            of(&|row| !folder.is_empty() && field(row, "path") == folder),
+            of(&is_titled),
+        ];
+        match ways
+            .iter()
+            .find(|found| !found.is_empty())
+            .map(Vec::as_slice)
+        {
+            Some([row]) => Ok(row),
+            Some(_) => Err(no(SAID.at("several").words())),
+            None => Err(no(SAID.at("no_such_site").words())),
+        }
+    }
+
+    /// Notes a change of a site. One that others see must be what the user's own words ask for, of the site
+    /// that they mean.
+    pub fn change(
         &mut self,
         record: &mut Record,
-        args: &Args,
+        given: &Args,
         request: &Request,
         ask: Ask<'_>,
     ) -> Result<Done, No> {
-        let action = word(args, "action");
-        if action == "list" {
-            let mut text = Value::from(self.rows.clone()).to_string();
-            if self.rows.is_empty() {
-                text = SAID.at("none_hosted").words().into();
-            } else if self.rows.iter().any(|row| row["live"] == false) {
-                text = format!("{text}\n{}", SAID.at("only_live").words());
-            }
-            let done = Done::of(text);
-            let origin = if self.rows.is_empty() {
-                done.origin.clone()
-            } else {
-                "file".into()
-            };
-            return Ok(Done { origin, ..done });
+        let mut args = given.clone();
+        let builds = ["publish", "update"].contains(&word(given, "action"));
+        if builds {
+            args.insert("action".into(), "build".into());
         }
-        let id = args.get("id");
-        let row = self.rows.iter().find(|row| Some(&row["id"]) == id).cloned();
-        if row.is_none() && (action != "build" || id.is_some()) {
-            // Without an ID it is a page that nobody hosts yet, such as a saved artifact.
-            let why = if id.is_none() && action != "inspect" {
-                "not_hosted"
-            } else {
-                "no_such_id"
-            };
-            return Err(no(SAID.at(why).words()));
-        }
-        if let Some(row) = row.as_ref().filter(|_| action == "inspect") {
-            return Ok(Done {
-                origin: "file".into(),
-                ..Done::of(row.to_string())
-            });
+        let (args, action) = (&args, word(&args, "action"));
+        let row = match word(args, "site") {
+            "" => None,
+            name => Some(self.called(name)?.clone()),
+        };
+        if row.is_none() && !builds {
+            // It may be a page that nobody hosts yet, such as a saved artifact.
+            return Err(no(SAID.at("not_hosted").words()));
         }
         let is_asked = !request.foreign && !matches!(&*request.noted, "timed_out" | "closed");
         if !is_asked || request.scheduled {
@@ -205,7 +223,7 @@ impl Sites {
     /// Whether others see the site, before or after the change.
     fn is_public(&self, args: &Args, row: Option<&Value>) -> bool {
         let action = word(args, "action");
-        let path = site_folder(word(args, "path"));
+        let path = site_folder(word(args, "folder"));
         let of_path = || {
             let mut rows = self.rows.iter();
             rows.find(|row| action == "build" && row["path"] == path)
@@ -262,7 +280,7 @@ impl Sites {
         row: Option<Value>,
         plan: &mut Value,
     ) -> Result<Option<Value>, No> {
-        let given = Some(word(args, "path")).filter(|path| !path.is_empty());
+        let given = Some(word(args, "folder")).filter(|path| !path.is_empty());
         let of_row = row.as_ref().map(|row| field(row, "path"));
         let path = site_folder(given.or(of_row).unwrap_or_default());
         if of_row.is_some_and(|of_row| of_row != path) {

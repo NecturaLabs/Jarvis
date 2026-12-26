@@ -32,7 +32,6 @@ use jarvis_operations::{
 use jarvis_program::log;
 use jarvis_services::{Mode, Place, Strata};
 use jarvis_settings::folders::Folders;
-use jarvis_tools_guides::Library;
 use jarvis_tools_web::wire::{System, authorities};
 use serde_json::{Map, Value, json};
 
@@ -55,6 +54,8 @@ struct Profile {
     place: Place,
     values: Map<String, Value>,
     tools: Vec<Operation>,
+    /// The tools of `OF_ENGINE` that the user shut.
+    shut: Vec<&'static str>,
 }
 
 impl Profile {
@@ -67,11 +68,15 @@ impl Profile {
         let there = settings::there(first, &values, &place);
         let there = there.ok_or("the settings of [files] cannot be used")?;
         classes(&values, &there)?;
-        let tools = offered(&Ask::of(Front::Web, false, &values, &there))?;
+        let ask = Ask::of(Front::Web, false, &values, &there);
+        let tools = offered(&ask)?;
+        let shut = OF_ENGINE.into_iter().filter(|name| ask.off.contains(*name));
+        let shut = shut.collect();
         Ok(Self {
             place,
             values,
             tools,
+            shut,
         })
     }
 
@@ -83,7 +88,8 @@ impl Profile {
 
     /// What the server gives the engine: the instructions and the tools.
     fn described(&self, first: &First) -> Option<Value> {
-        let elsewhere = of_engine(&self.tools);
+        let mut elsewhere = of_engine(&self.tools);
+        elsewhere.extend(OF_ENGINE.iter().filter(|name| !self.shut.contains(name)));
         // The engine has file tools of its own, with other names and arguments.
         let files = |tool: &&Operation| !FILE_TOOLS.contains(&&*tool.name);
         let told: Vec<_> = self.tools.iter().filter(files).cloned().collect();
@@ -92,7 +98,6 @@ impl Profile {
             values: &self.values,
             tools: &told,
             elsewhere: &elsewhere,
-            guides: &Library::of_web(),
             is_owner: first.web_owner,
             sees: first.vision,
             window: strata.context,
@@ -108,10 +113,15 @@ impl Profile {
         ];
         let mut described = catalogue(&self.tools);
         described["prompt"] = said.concat().into();
+        for name in &self.shut {
+            described["without"][*name] = true.into();
+        }
         Some(described)
     }
 }
 
+/// What the engine has with no operation behind it.
+const OF_ENGINE: [&str; 2] = ["read_guide", "use_tools"];
 const FILE_TOOLS: [&str; 4] = ["list_dir", "read_file", "search_files", "write_file"];
 
 /// The first line, and all that it needs before the first call.

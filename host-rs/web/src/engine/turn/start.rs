@@ -48,7 +48,7 @@ const MARGIN_S: f64 = 120.0;
 const ZONE: &str = "/etc/localtime";
 const ZONES: &str = "/usr/share/zoneinfo";
 /// The tools of the engine that run beside the workspace.
-pub const HERE: [&str; 10] = [
+pub const HERE: [&str; 12] = [
     "calculate",
     "list_files",
     "read_file",
@@ -57,6 +57,8 @@ pub const HERE: [&str; 10] = [
     "stop_command",
     "search_files",
     "write_file",
+    "read_guide",
+    "use_tools",
     "no_action",
     "todo_write",
 ];

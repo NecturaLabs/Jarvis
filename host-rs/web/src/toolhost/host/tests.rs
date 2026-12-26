@@ -396,7 +396,9 @@ fn an_action_does_not_leave_a_look_up_before_it_without_an_answer() {
     let mut bench = account.serves();
     // Which no whole engine says before an action.
     bench.calls(with(search("tides"), "following", 1));
-    bench.calls(json!({"id": "after", "name": "memory_save", "args": {}, "following": 0}));
+    bench.calls(
+        json!({"id": "after", "name": "remember", "args": {"kind": "fact"}, "following": 0}),
+    );
     assert_eq!(bench.next("result")["id"], "tides");
     let after = bench.next("result");
     assert_eq!(
@@ -646,18 +648,31 @@ fn a_first_note_comes_once_a_request() {
 }
 
 #[test]
-fn the_model_may_think_harder_once_a_level() {
+fn what_is_kept_goes_by_one_name() {
     let account = Account::new("");
-    let mut bench = account.serves_with(json!({"effort": "low"}));
-    let raised = bench.call("think_harder", json!({"effort": "medium"}));
-    assert_eq!(
-        (&raised["ok"], &raised["effort"]),
-        (&json!(true), &json!("medium")),
-        "{raised}"
+    let mut bench =
+        account.serves_with(json!({"words": "Always answer in Dutch. My boat is red."}));
+    let mut keeps = |args: Value| {
+        let done = bench.call("remember", args);
+        (done["ok"] == true, text(&done, "text").to_owned())
+    };
+    let (is_kept, said) = keeps(json!({"kind": "instruction", "text": "Always answer in Dutch."}));
+    assert!(is_kept, "{said}");
+    let (is_kept, said) = keeps(json!({"kind": "instruction", "text": "Always answer in Welsh."}));
+    assert!(!is_kept, "{said}"); // the user never said it
+    let (is_kept, said) = keeps(json!({"kind": "fact", "text": "The user's boat is red."}));
+    assert!(is_kept, "{said}");
+    // It is told by the name and the arguments that the model has for it.
+    let (is_kept, said) = keeps(json!({"kind": "fact", "text": "The user's boat is red now."}));
+    assert!(
+        !is_kept && said.contains("call remember again with id"),
+        "{said}"
     );
-    let same = bench.call("think_harder", json!({"effort": "medium"}));
-    assert!(same.get("effort").is_none(), "{same}");
-    assert_eq!(account.noted(&["thinking_raised"]).len(), 1);
+    let (is_gone, said) = keeps(json!({"kind": "fact", "action": "forget", "id": 1}));
+    assert!(is_gone, "{said}");
+    let (is_gone, said) = keeps(json!({"kind": "instruction", "action": "forget", "id": 1}));
+    assert!(is_gone, "{said}");
+    assert!(!keeps(json!({"kind": "fact", "action": "forget"})).0);
 }
 
 // --- the web ---------------------------------------------------------------------------------------
@@ -869,14 +884,23 @@ fn what_a_request_is_offered_leaves_out_the_engines_own_tools() {
     let (said, names) = account.described(json!({"videos": true}));
     for name in [
         "create_document",
-        "memory_save",
-        "keep_instruction",
-        "site_manage",
+        "remember",
+        "site_list",
+        "site_change",
         "browser_act",
     ] {
         assert!(has(&names, name), "{name}");
     }
-    assert!(ENGINES.iter().all(|name| !has(&names, name)) && !has(&names, "remember"));
+    assert!(ENGINES.iter().all(|name| !has(&names, name)));
+    for gone in [
+        "memory_save",
+        "memory_forget",
+        "read_skill",
+        "think_harder",
+        "about_jarvis",
+    ] {
+        assert!(!has(&names, gone), "{gone}");
+    }
     assert!(text(&said, "prompt").starts_with("You are Jarvis"));
     let of = |name: &str| {
         let mut tools = said["tools"].as_array().unwrap().iter();
@@ -963,7 +987,9 @@ fn every_tool_is_done_by_a_group_or_by_the_host_itself() {
     let (groups, _) = groups::of_web(&profile.values, &profile.place, web, relay);
     for tool in &profile.tools {
         let name = &*tool.name;
-        let is_here = [&ENGINES[..], &WRITERS, &[SITES]].concat().contains(&name);
+        let is_here = [&ENGINES[..], &WRITERS, &[SITES, "site_list"]]
+            .concat()
+            .contains(&name);
         let is_there = groups.iter().any(|group| group.has(name));
         assert!(is_here || is_there, "nobody does {name}");
         // Another mode may have a model that cannot see the pictures of a request.
@@ -976,40 +1002,19 @@ fn a_tool_the_profile_shuts_is_named_for_the_engine_too() {
     let account = Account::new("[boundaries.classes]\nwrite_file = \"deny\"\n");
     let (said, names) = account.described(json!({"effort": "low"}));
     assert_eq!(said["without"], json!({"write_file": true}));
-    assert!(has(&names, "think_harder") && !has(&names, "write_file"));
-}
-
-#[test]
-fn a_guide_is_named_where_its_tools_are_even_those_of_the_engine() {
-    for (denied, is_design, is_security) in [
-        ("", true, true),
-        ("read_file", false, false),
-        ("write_file", false, true),
-    ] {
-        let settings = match denied {
-            "" => String::new(),
-            _ => format!("[boundaries.classes]\n{denied} = \"deny\"\n"),
-        };
-        let (said, _) = Account::new(&settings).described(json!({}));
-        let prompt = text(&said, "prompt");
-        let has = |guide: &str| prompt.contains(&format!("read_skill {guide}"));
-        assert_eq!(has("frontend-design"), is_design, "{denied}");
-        assert_eq!(has("security-guidance"), is_security, "{denied}");
-        // Its text explains file tools that the engine does not have.
-        assert!(!has("files"));
-    }
+    assert!(has(&names, "remember") && !has(&names, "write_file"));
 }
 
 #[test]
 fn the_engines_file_tools_are_explained_by_their_names() {
-    let find = "use list_files for a project you do not know, or search_files for the symptom";
-    let read = "Search first and read around the match";
+    let find = "Use list_files for a project you do not know";
+    let read = "search for the words first and read around the match";
     let edit = "Edit with mode=edit";
     for is_owner in [true, false] {
         for (denied, explained) in [
             ("", [true, true, true]),
             ("write_file", [true, true, false]),
-            ("search_files", [false, false, true]),
+            ("search_files", [true, false, true]),
         ] {
             let settings = match denied {
                 "" => String::new(),
@@ -1037,13 +1042,13 @@ fn the_preview_is_named_only_where_there_is_one() {
         ("[boundaries.classes]\nbrowser_preview = \"deny\"\n", false),
     ] {
         let (said, names) = Account::new(settings).described(json!({"vision": true}));
-        assert!(has(&names, "site_manage"));
+        assert!(has(&names, "site_change"));
         assert_eq!(has(&names, "browser_preview"), is_there);
         assert_eq!(said.to_string().contains("browser_preview"), is_there);
         let line = if is_there {
-            "list Sites, then look at it with browser_preview where that helps, then build once."
+            "call site_list, then look at it with browser_preview where that helps, then publish it once."
         } else {
-            "list Sites, then build once."
+            "call site_list, then publish it once."
         };
         assert!(text(&said, "prompt").contains(line));
     }

@@ -12,29 +12,6 @@ use serde_json::{Map, Value};
 
 use crate::{files::Files, told::say};
 
-/// All that Jarvis tells of itself in Jarvis Web, to its owner as to everybody else: what the page's
-/// Diagnostics shows. Neither the model nor what serves it may be a field here.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Web {
-    pub name: String,
-    pub version: String,
-    /// The tokens of the context window.
-    pub context: u64,
-}
-
-impl Web {
-    pub fn said(&self) -> String {
-        let context = self.context.to_string();
-        let about = [
-            ("name", &*self.name),
-            ("version", &self.version),
-            ("context", &context),
-        ];
-        say("web", &about)
-    }
-}
-
 /// What the user of this computer is told from.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -402,28 +379,5 @@ impl Here {
         let names = self.files.readable().join(", ");
         lines.push(say("readable", &[("names", &names)]));
         Some(lines.join("\n"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn the_web_is_told_what_diagnostics_shows_and_nothing_else() {
-        let asked = json!({"name": "Jarvis", "version": "1.2", "context": 4096});
-        let said = Web::deserialize(&asked).unwrap().said();
-        for part in [
-            "Name: Jarvis.",
-            "Version: 1.2.",
-            "Context window: 4096 tokens.",
-        ] {
-            assert!(said.contains(part), "{said}");
-        }
-        let mut more = asked;
-        more["model"] = "some-model".into();
-        assert!(Web::deserialize(&more).is_err());
     }
 }

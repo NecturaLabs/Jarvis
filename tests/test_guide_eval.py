@@ -741,7 +741,7 @@ def test_a_web_trial_is_answered_by_the_engine_without_what_leaves_the_workspace
             guide_bench.web(trial, project, case, "none", PROGRAM)
     assert answer == "Venus"
     names = {tool["function"]["name"] for tool in trial.log[0]["payload"]["tools"]}
-    assert {"read_file", "write_file", "read_skill"} <= names
+    assert {"read_file", "write_file", "read_guide"} <= names
     assert not names & {"web_read", "web_search", "run_command", "browser_open"}
     assert str(project) not in json.dumps(trial.log[0]["payload"])
 

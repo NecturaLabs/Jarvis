@@ -1,0 +1,1 @@
+Code is done only when what the project has of tests, formatter, linter and type check passes after your last change, with every finding fixed at its cause, and you have reviewed your work against the request. A new project of several files gets its linter before its features.

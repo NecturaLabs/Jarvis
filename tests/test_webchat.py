@@ -163,7 +163,7 @@ def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
     (normal,) = payloads
     tools_list = cast("list[dict[str, dict[str, object]]]", normal["tools"])
     normal_tools = {str(t["function"]["name"]) for t in tools_list}
-    assert {"about_jarvis", "set_owner_details", "keep_instruction", "set_persona"} <= normal_tools
+    assert {"set_owner_details", "remember", "set_persona"} <= normal_tools
     assert not ({"os_skill", "read_jarvis_file", "forget_conversation"} & normal_tools)
     normal_system = cast("list[dict[str, str]]", normal["messages"])[0]["content"]
     assert "You run on the Jarvis server" in normal_system

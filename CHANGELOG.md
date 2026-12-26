@@ -19,6 +19,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   first. The page lists what runs, with its newest line and a button to stop it, and says which commands a restart
   cut. After 20 such replies in a row Jarvis waits for you
   ([ADR 0091](docs/adr/0091-commands-run-beside-a-web-chat.md)).
+- Jarvis Web reads the guides of the terminal client: starting a project, tests, databases, games, linting, documentation
+  and repairs come to those about design and security. A project's own `.jarvis/AGENTS.md` comes with the first of
+  its files that a request reads or writes, as notes and not as your words
+  ([ADR 0094](docs/adr/0094-one-set-of-tools-names-and-guides.md)).
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.
 - In the terminal client Jarvis can copy a file of any kind, up to 50 MB, from your computer to your files in Jarvis Web or
@@ -397,6 +401,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web and the terminal client share the rules for careful work, and their tools the same names. A site is published and
+  changed with one tool and listed with another, one tool keeps, corrects and forgets what should last, and music,
+  documents, artifacts, sites, the preview and pictures are loaded when a request needs them
+  ([ADR 0094](docs/adr/0094-one-set-of-tools-names-and-guides.md)).
 - A command in Jarvis Web may send and fetch 1 GiB, 128 MiB before, and that traffic now counts for the account's hourly
   uploads and downloads. Commands use at most three quarters of the processors and give way to your desktop. A
   tester's commands may open 300 connections a minute and use one hour of processor time an hour; past a limit

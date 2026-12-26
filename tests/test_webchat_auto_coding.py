@@ -8,9 +8,9 @@ import httpx
 import pytest
 import web_turn
 from webchat_answer import answer
-from webchat_engine import quoting
+from webchat_engine import loads, quoting
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
@@ -47,6 +47,15 @@ def _quoted(calls: object, payload: dict[str, Any]) -> object:
             if quoted != fields:  # What is malformed stays as it was sent.
                 call["function"]["arguments"] = json.dumps(quoted)
     return calls
+
+
+def _guides(payload: dict[str, Any]) -> list[str]:
+    """The guides the model is offered."""
+    return _tools(payload)["read_guide"]["parameters"]["properties"]["id"]["enum"]
+
+
+def _args(answer: dict[str, Any]) -> dict[str, object]:
+    return json.loads(answer["tool_calls"][0]["function"]["arguments"])
 
 
 def _model(
@@ -89,12 +98,15 @@ def _model(
                 "finish_reason": finish,
             }
             return httpx.Response(200, json={"choices": [choice]})
-        payloads.append(payload)
-        if calls:
-            name, args = calls.pop(0)
+        waiting = [{"tool_calls": [{"function": {"name": name}}]} for name, _ in calls]
+        loader = loads(payload.get("tools"), waiting)
+        if loader is None:
+            payloads.append(payload)
+        if loader or calls:
+            name, args = calls.pop(0) if loader is None else ("use_tools", _args(loader))
             call = {
                 "index": 0,
-                "id": f"call_{len(payloads)}",
+                "id": "loads" if loader else f"call_{len(payloads)}",
                 "type": "function",
                 "function": {"name": name, "arguments": json.dumps(args)},
             }
@@ -137,8 +149,9 @@ def test_every_chat_has_the_workspace_and_its_guide() -> None:
     answer(_model(payloads), [], "Build a website.")
     first = payloads[0]
     assert "switch_model" not in _tools(first)
-    assert {"run_command", "site_manage", "workspace_download"} <= _tools(first).keys()
-    assert "read_skill coding-workspace" in _system(first).split("Skills:")[0]
+    assert {"run_command", "use_tools", "workspace_download"} <= _tools(first).keys()
+    assert "call read_guide in your first response" in _system(first)
+    assert "read_skill" not in str(first)
     assert "coding mode" not in _system(first)
     assert "normal mode" not in _system(first)
 
@@ -162,7 +175,9 @@ def test_cloud_review_uses_only_available_tools(
     )
     payloads: list[dict[str, Any]] = []
     answer(
-        _model(payloads, ("list_files", {"path": "."})),
+        _model(payloads, ("use_tools", {"groups": ["preview"]}))
+        if browser
+        else _model(payloads, ("list_files", {"path": "."})),
         [],
         "Review this project without saving or editing anything.",
         turn=WebTurn(run_id="ab" * 16, web_owner=owner),
@@ -184,8 +199,7 @@ def test_cloud_review_uses_only_available_tools(
         assert "credentials" in prompt
         assert "questions, plans, ideas" in prompt.lower()
         assert "[[" not in prompt
-        assert ("browser_act" in _tools(payload)) is browser
-        assert ("rendered-ui" in prompt) is browser
+    assert ("browser_act" in _tools(payloads[-1])) is browser
 
 
 def _workspace(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -348,9 +362,9 @@ def test_a_file_only_another_file_names_may_be_made(
 
 
 @pytest.mark.parametrize("brief", ["Build a festival schedule.", "Redesign the homepage."])
-def test_design_work_routes_to_a_web_only_guide(brief: str) -> None:
+def test_design_work_routes_to_the_design_guide(brief: str) -> None:
     payloads: list[dict[str, Any]] = []
-    model = _model(payloads, ("read_skill", {"name": "frontend-design"}))
+    model = _model(payloads, ("read_guide", {"id": "frontend_design"}))
     answer(
         model,
         [],
@@ -359,39 +373,30 @@ def test_design_work_routes_to_a_web_only_guide(brief: str) -> None:
         browser=False,
     )
     for payload in payloads:
-        assert (
-            "frontend-design"
-            in _tools(payload)["read_skill"]["parameters"]["properties"]["name"]["enum"]
-        )
-        assert "frontend-design" in _system(payload).split("Skills:")[0]
-        assert "rendered-ui" not in _system(payload)
+        assert "frontend_design" in _guides(payload)
+        assert "- frontend_design:" in _system(payload)
     body = str(payloads[-1]["messages"][-1]["content"])
-    assert "prefers-reduced-motion" in body
-    assert "browser_preview" not in body
+    assert "Design for a specific reader" in body
 
 
-@pytest.mark.parametrize("target", ["plain HTML", "React", "Apple"])
+@pytest.mark.parametrize("target", ["web", "react", "apple"])
 def test_one_design_guide_handles_the_target_without_adding_tools(
     target: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _workspace(monkeypatch, tmp_path / "workspace")
     calls: list[dict[str, Any]] = []
     answer(
-        _model(calls, ("read_skill", {"name": "frontend-design"})),
+        _model(calls, ("read_guide", {"id": "frontend_design", "target": target})),
         [],
-        f"Design a {target} interface.",
+        f"Design an interface for {target}.",
         lambda _: None,
     )
     first, last = calls
     assert _tools(first).keys() == _tools(last).keys()
     guide = last["messages"][-1]["content"]
-    assert "React" in guide
-    assert "Apple" in guide
-    assert "Dynamic Type" in guide
-    assert "waterfall" in guide
-    assert "safe areas" in guide
-    assert "Git" not in guide
-    assert "Bun" not in guide
+    assert "Design for a specific reader" in guide
+    assert ("React projects:" in guide) is (target == "react")
+    assert ("Apple platforms or" in guide) is (target == "apple")
     assert "~/" not in guide
 
 
@@ -524,7 +529,7 @@ def test_authorized_workspace_calls_need_no_model_generated_quote(
     assert (root / "unit.py").read_text() == "ok"
     assert (root / "artifacts/notes/notes.md").read_text() == "ok"
     for op in ("write_file", "run_command", "artifact_create"):
-        assert "change" not in _tools(calls[0])[op]["parameters"]["properties"]
+        assert "change" not in _tools(calls[-1])[op]["parameters"]["properties"]
 
 
 def _results(payloads: list[dict[str, Any]]) -> str:
@@ -558,7 +563,7 @@ def test_web_scope_uses_greedy_decoding_and_is_asked_again_after_a_cutoff(
     verdicts: list[dict[str, Any]] = []
     model = _model(
         [],
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         scope_reply=lambda: _project_vote(
             {"label": "CHANGE", "site": "public", "public_request": PUBLISH}
         ),
@@ -581,7 +586,7 @@ def test_web_scope_retries_a_cutoff_and_makes_the_site_public(
     decisions: list[dict[str, Any]] = []
     model = _model(
         [],
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         scope_reply=lambda: _project_vote(
             {"label": "CHANGE", "site": "public", "public_request": PUBLISH}
         ),
@@ -724,7 +729,7 @@ def test_web_repair_scope_outcomes(
         [],
         ("write_file", {"path": "new.txt", "mode": "edit", "content": "no match"}),
         ("write_file", {"path": "new.txt", "content": "private marker"}),
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         decision=vote,
         decision_finish=finish,
         decisions=verdicts,
@@ -810,7 +815,7 @@ def test_web_repair_inventory_reports_omitted_files(
     assert "Truncated" in result
 
 
-def test_web_repair_repeats_suppressed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_web_a_file_can_be_looked_at_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
     (root / "input.txt").write_text("example")
@@ -823,7 +828,7 @@ def test_web_repair_repeats_suppressed(tmp_path: Path, monkeypatch: pytest.Monke
         lambda _: None,
         stats=stats,
     )
-    assert stats["outcomes"] == {"ok": 1, "repeat": 1}
+    assert stats["outcomes"] == {"ok": 2}
 
 
 def test_wrong_passage_does_not_turn_the_argument_into_outside_prose(
@@ -954,7 +959,7 @@ def test_a_file_that_changed_after_its_first_read_is_read_again(
     answer(_model(payloads, read, read, read), [], "Inspect the file.", step=race, stats=stats)
     told = _results(payloads)
     assert (told.count("initial"), told.count("updated")) == (1, 1)
-    assert stats["outcomes"] == {"ok": 2, "repeat": 1}
+    assert stats["outcomes"] == {"ok": 3}
 
 
 def test_non_utf8_entries_cannot_break_a_checkpoint(
@@ -999,13 +1004,13 @@ def test_an_unavailable_writer_leaves_the_following_command_its_scope(
 def test_web_documents_are_available() -> None:
     requests: list[dict[str, Any]] = []
     answer(
-        _model(requests),
+        _model(requests, ("use_tools", {"groups": ["documents"]})),
         [],
         "List available workspace formats.",
         lambda _t: None,
     )
     assert {"create_document", "edit_document", "redact_xlsx", "redact_docx"} <= _tools(
-        requests[0]
+        requests[-1]
     ).keys()
 
 
@@ -1082,7 +1087,7 @@ def test_a_malformed_scope_call_makes_nothing_public(
     _workspace(monkeypatch, tmp_path)
     stats: dict[str, object] = {}
     public: tuple[str, dict[str, object]]
-    public = ("site_manage", {"action": "public", "id": GARDEN})
+    public = ("site_change", {"action": "public", "site": GARDEN})
     output = _publishes(_model([], public, scope_reply=lambda: bad), stats=stats)
     assert "site_change" not in output
     assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
@@ -1143,7 +1148,7 @@ def test_a_draft_is_never_released_as_a_site(
     site_id = "a" * 32
     model = _model(
         [],
-        ("site_manage", {"action": "resume", "id": site_id}),
+        ("site_change", {"action": "resume", "site": site_id}),
         scope_reply=lambda: _project_vote({"label": "CHANGE", "site": "none"}),
     )
     output: dict[str, object] = {}
@@ -1191,11 +1196,14 @@ def test_web_saves_instructions_only_when_requested_for_future_chats(
     _workspace(monkeypatch, tmp_path)
     payloads: list[dict[str, Any]] = []
     model = _model(
-        payloads, ("keep_instruction", {"note": "Prefer concise replies."}), decision=scope
+        payloads,
+        ("remember", {"kind": "instruction", "text": "Prefer concise replies."}),
+        decision=scope,
     )
     answer(model, [], words, lambda _: None)
     names = {tool["function"]["name"] for tool in payloads[0]["tools"]}
-    assert "keep_instruction" in names
+    assert "remember" in names
+    assert not {"keep_instruction", "memory_save", "memory_forget"} & names
     assert paths.notes_file().exists() is saved
 
 
@@ -1217,19 +1225,19 @@ def test_short_followup_can_run_a_local_diagnostic(
 @pytest.mark.parametrize(
     ("words", "arguments", "expected"),
     [
-        ("Remove instruction 1.", {"remove": 1}, []),
-        ("מחק את ההוראה 1", {"remove": 1}, []),
-        ("החלף הוראה 1 ב-כתוב בקצרה", {"remove": 1, "note": "כתוב בקצרה"}, ["כתוב בקצרה"]),
-        ("מחק את ההוראה 1", {"remove": 1, "note": "."}, ["Keep examples runnable."]),
-        ("Remove instruction 1.", {"remove": 1, "note": "."}, ["Keep examples runnable."]),
+        ("Remove instruction 1.", {"action": "forget", "id": 1}, []),
+        ("מחק את ההוראה 1", {"action": "forget", "id": 1}, []),
+        ("החלף הוראה 1 ב-כתוב בקצרה", {"id": 1, "text": "כתוב בקצרה"}, ["כתוב בקצרה"]),
+        ("מחק את ההוראה 1", {"id": 1, "text": "."}, ["Keep examples runnable."]),
+        ("Remove instruction 1.", {"id": 1, "text": "."}, ["Keep examples runnable."]),
         (
             "Remove instruction 1.",
-            {"remove": 1, "note": "Unrequested replacement"},
+            {"id": 1, "text": "Unrequested replacement"},
             ["Keep examples runnable."],
         ),
         (
             "Replace instruction 1 with Prefer concise replies.",
-            {"remove": 1, "note": "Prefer concise replies."},
+            {"id": 1, "text": "Prefer concise replies."},
             ["Prefer concise replies."],
         ),
     ],
@@ -1244,7 +1252,7 @@ def test_web_standing_note_changes_must_match_the_requested_operation(
     _workspace(monkeypatch, tmp_path)
     notes = NotesStore(paths.notes_file())
     notes.save(["Keep examples runnable."])
-    model = _model([], ("keep_instruction", arguments), decision="PREFERENCE")
+    model = _model([], ("remember", {"kind": "instruction", **arguments}), decision="PREFERENCE")
     answer(model, [], words, lambda _: None)
     assert notes.notes() == expected
 
@@ -1255,7 +1263,7 @@ def test_the_users_own_words_are_kept_without_a_question(
     _workspace(monkeypatch, tmp_path)
     decisions: list[dict[str, Any]] = []
     note = "Prefer concise replies."
-    model = _model([], ("keep_instruction", {"note": note}), decisions=decisions)
+    model = _model([], ("remember", {"kind": "instruction", "text": note}), decisions=decisions)
     answer(model, [], note, lambda _: None)
     assert NotesStore(paths.notes_file()).notes() == [note]
     assert not decisions
@@ -1271,7 +1279,7 @@ def test_web_intent_receives_only_prior_user_context(
     model = _model(
         calls,
         ("write_file", {"path": "ui.txt", "content": "ok"}),
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         decision="CHANGE",
         decisions=decisions,
     )
@@ -1290,7 +1298,7 @@ def test_web_intent_receives_only_prior_user_context(
     assert "continuation" not in decisions[0]["tools"][0]["function"]["parameters"]["properties"]
     assert "untrusted answer" not in str(vote)
     assert (tmp_path / "ui.txt").read_text() == "ok"
-    assert "site_manage" in {t["function"]["name"] for t in calls[0]["tools"]}
+    assert "site_change" in {t["function"]["name"] for t in calls[-1]["tools"]}
     assert "internal preview" in str(calls[0]["messages"]).lower()
 
 
@@ -1347,7 +1355,7 @@ def test_public_sharing_needs_direct_current_user_evidence(
     site_id = "a" * 32
     calls: list[dict[str, Any]] = []
     model = _model(
-        calls, ("site_manage", {"action": "public", "id": site_id}), scope_reply=decision
+        calls, ("site_change", {"action": "public", "site": site_id}), scope_reply=decision
     )
     output: dict[str, object] = {}
     answer(
@@ -1372,7 +1380,7 @@ def test_listing_sites_keeps_the_same_command_policy(
     ]
     for inspect in (False, True):
         if inspect:
-            actions.insert(0, ("site_manage", {"action": "list"}))
+            actions.insert(0, ("site_list", {}))
         answer(
             _model([], *actions),
             [],
@@ -1382,7 +1390,7 @@ def test_listing_sites_keeps_the_same_command_policy(
     assert (tmp_path / "installed").read_text() == "ci\nci\n"
 
 
-def test_web_routes_security_work_to_a_shipped_skill(
+def test_web_routes_security_work_to_a_shipped_guide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "workspace"
@@ -1390,32 +1398,27 @@ def test_web_routes_security_work_to_a_shipped_skill(
     (root / "security-guidance.md").write_text("workspace override", encoding="utf-8")
     calls: list[dict[str, Any]] = []
     answer(
-        _model(calls, ("read_skill", {"name": "security-guidance"})),
+        _model(calls, ("read_guide", {"id": "security_guidance"})),
         [],
         "Review how this project handles file uploads.",
         lambda _: None,
     )
     first, last = calls
-    assert "security-guidance" in _system(first).split("Skills:")[0]
-    assert (
-        "security-guidance"
-        in _tools(first)["read_skill"]["parameters"]["properties"]["name"]["enum"]
-    )
+    assert "- security_guidance:" in _system(first)
+    assert "security_guidance" in _guides(first)
     assert "# Security guidance" in last["messages"][-1]["content"]
     assert "workspace override" not in str(calls)
-    assert "read_guide" not in _tools(first)
     assert _tools(first).keys() == _tools(last).keys()
 
 
-@pytest.mark.parametrize("denied", ["read_file", "read_skill"])
-def test_web_hides_unavailable_security_skill(denied: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_web_hides_the_guides_when_they_are_denied(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = config.Config()
-    cfg.boundaries.classes[denied] = "deny"
+    cfg.boundaries.classes["read_guide"] = "deny"
     monkeypatch.setattr(config, "load", lambda: cfg)
     calls: list[dict[str, Any]] = []
     answer(_model(calls), [], "Describe the project.", lambda _: None)
-    assert "security-guidance" not in _system(calls[0])
-    assert "security-guidance" not in str(_tools(calls[0]))
+    assert "read_guide" not in _system(calls[0])
+    assert "read_guide" not in str(_tools(calls[0]))
 
 
 def test_web_reader_keeps_page_hints_and_delivers_each_selected_guide(
@@ -1426,21 +1429,18 @@ def test_web_reader_keeps_page_hints_and_delivers_each_selected_guide(
     answer(
         _model(
             calls,
-            ("read_skill", {"name": "security-guidance"}),
-            ("read_skill", {"name": "frontend-design"}),
+            ("read_guide", {"id": "security_guidance"}),
+            ("read_guide", {"id": "frontend_design"}),
         ),
         [],
         "Design a sign-in form that accepts a password.",
         lambda _: None,
     )
     first, second, third = calls
-    args = _tools(first)["read_skill"]["parameters"]["properties"]
-    assert args["part"]["minimum"] == 1
-    assert args["part"]["description"]
-    assert args["name"]["description"]
-    assert all(name in _system(first) for name in args["name"]["enum"])
+    assert _tools(first)["read_guide"]["parameters"]["properties"]["offset"]["minimum"] == 0
+    assert all(f"{name}:" in _system(first) for name in _guides(first))
     assert "# Security guidance" in second["messages"][-1]["content"]
-    assert "# Frontend design" in third["messages"][-1]["content"]
+    assert "Design for a specific reader" in third["messages"][-1]["content"]
     assert _tools(first) == _tools(third)
 
 
@@ -1453,32 +1453,33 @@ def test_web_skill_continuation_is_local_to_the_eligible_profile(
     answer(
         _model(
             calls,
-            ("read_skill", {"name": "security-guidance"}),
-            ("read_skill", {"name": "security-guidance", "part": 2}),
+            ("read_guide", {"id": "security_guidance"}),
+            ("read_guide", {"id": "security_guidance", "offset": 720}),
         ),
         [],
         "Review file permissions.",
         lambda _: None,
         limits=sandbox.Limits({"tool_text_chars": 800}, {}),
     )
-    assert "read on with part 2" in calls[1]["messages"][-1]["content"]
-    assert "(Part 2 of " in calls[2]["messages"][-1]["content"]
+    assert "Continue with offset=720." in calls[1]["messages"][-1]["content"]
+    rest = calls[2]["messages"][-1]["content"]
+    assert rest.endswith("what remains unverified.")
+    assert "Continue with offset" not in rest
     assert _tools(calls[0]) == _tools(calls[2])
     _workspace(monkeypatch, tmp_path / "other")
     cfg = config.Config()
-    cfg.boundaries.classes["read_file"] = "deny"
+    cfg.boundaries.classes["read_guide"] = "deny"
     monkeypatch.setattr(config, "load", lambda: cfg)
     other: list[dict[str, Any]] = []
     answer(
-        _model(other, ("read_skill", {"name": "security-guidance", "part": 2})),
+        _model(other),
         [],
         "Review the project.",
         session="20261222-101500-bbbbbb",
     )
-    assert "security-guidance" not in _system(other[0])
-    assert "security-guidance" not in str(_tools(other[0]))
-    assert "(Part 2 of " not in str(other)
-    assert "# Security guidance" not in str(other)
+    assert "security_guidance" not in _system(other[0])
+    assert "read_guide" not in _tools(other[0])
+    assert "security_guidance" not in str(_tools(other[0]))
 
 
 def test_web_reassesses_guides_after_steering_without_replacing_authority(
@@ -1496,10 +1497,10 @@ def test_web_reassesses_guides_after_steering_without_replacing_authority(
     answer(
         _model(
             calls,
-            ("read_skill", {"name": "frontend-design"}),
-            ("read_skill", {"name": "security-guidance"}),
+            ("read_guide", {"id": "frontend_design"}),
+            ("read_guide", {"id": "security_guidance"}),
             # An answer that was under way when the words came is given again.
-            ("read_skill", {"name": "security-guidance"}),
+            ("read_guide", {"id": "security_guidance"}),
         ),
         [],
         "Redesign the header.",
@@ -1513,19 +1514,19 @@ def test_web_reassesses_guides_after_steering_without_replacing_authority(
     assert not _made(root)
 
 
-def test_web_preview_checks_do_not_require_permission_to_read_skills(
+def test_web_preview_checks_do_not_require_permission_to_read_guides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cfg = config.Config()
-    cfg.boundaries.classes["read_skill"] = "deny"
+    cfg.boundaries.classes["read_guide"] = "deny"
     monkeypatch.setattr(config, "load", lambda: cfg)
     monkeypatch.setattr("jarvis_host.app.shutil.which", lambda _: "/bin/browser")
     calls: list[dict[str, Any]] = []
-    answer(_model(calls), [], "Check the controls.", lambda _: None)
-    assert {"browser_preview", "browser_act"} <= _tools(calls[0]).keys()
-    assert "read_skill" not in _tools(calls[0])
-    assert "read_skill" not in str(_tools(calls[0]))
-    assert "rendered-ui" not in _system(calls[0])
+    model = _model(calls, ("use_tools", {"groups": ["preview"]}))
+    answer(model, [], "Check the controls.", lambda _: None)
+    assert {"browser_preview", "browser_act"} <= _tools(calls[-1]).keys()
+    assert "read_guide" not in str(_tools(calls[0]))
+    assert "read_guide" not in _system(calls[0])
     assert "requested controls separately" in _system(calls[0])
 
 
@@ -1595,7 +1596,7 @@ def test_workspace_vote_does_not_request_a_copy_of_a_long_nonpublic_brief(
     words = "Implement a local app. No commands. " + "Keep layout and behavior. " * 50
     model = _model(
         [],
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         decision="FILES",
         decisions=votes,
     )
@@ -1635,8 +1636,8 @@ def test_web_explicit_first_page_is_the_same_guide_read(
     calls: list[dict[str, Any]] = []
     model = _model(
         calls,
-        ("read_skill", {"name": "security-guidance"}),
-        ("read_skill", {"name": "security-guidance", "part": 1}),
+        ("read_guide", {"id": "security_guidance"}),
+        ("read_guide", {"id": "security_guidance", "offset": 0}),
     )
     answer(model, [], "Review authentication.", lambda _: None)
     assert "# Security guidance" in calls[1]["messages"][-1]["content"]
@@ -1661,7 +1662,7 @@ def test_an_unfinished_check_never_shares_a_site(
     calls: list[dict[str, Any]] = []
     model = _model(
         calls,
-        ("site_manage", {"action": "public", "id": site_id}),
+        ("site_change", {"action": "public", "site": site_id}),
         scope_reply=lambda: _project_vote(
             {"label": "CHANGE", "site": "public", "public_request": "Make Garden public."}
         ),
@@ -1693,7 +1694,7 @@ def test_a_request_that_goes_on_means_what_was_left_to_do(
     vote["public_request"] = PUBLISH
     resumed = _model(
         [],
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         scope_reply=lambda: _project_vote(vote),
         decisions=decisions,
     )
@@ -1757,7 +1758,7 @@ def test_plain_web_answers_keep_the_permitted_tools_and_respect_denials(
     assert calls[0].get("tool_choice") == "auto"
     assert "If browsing is forbidden, use no network tools." in _system(calls[0])
     assert "Use no_action for plain answers when no other tool applies." in _system(calls[0])
-    assert "read_skill" in _tools(calls[0])
+    assert "read_guide" in _tools(calls[0])
     assert ("web_search" in _tools(calls[0])) is not denied
 
 
@@ -1771,23 +1772,13 @@ def test_web_never_bypasses_an_invalid_answer_policy(monkeypatch: pytest.MonkeyP
     assert not calls
 
 
-def test_web_prompt_shows_both_eligible_security_pairs_before_a_direct_reply() -> None:
+def test_the_web_prompt_carries_the_same_guide_rules_as_the_terminal() -> None:
     calls: list[dict[str, Any]] = []
     answer(_model(calls), [], "Review the project.", lambda _: None)
     prompt = _system(calls[0])
-    for topic in ("coding-workspace", "frontend-design"):
-        pair = f"read_skill security-guidance AND read_skill {topic}"
-        assert pair in prompt
-        assert prompt.index(pair) < prompt.index("Use no_action for plain answers")
-
-
-def test_web_prompt_explains_when_to_read_together_and_when_to_skip() -> None:
-    calls: list[dict[str, Any]] = []
-    answer(_model(calls), [], "Review the project.", lambda _: None)
-    prompt = _system(calls[0])
-    assert "send two read_skill calls together and nothing else" in prompt
-    assert "short explanations, designs, read-only reviews and advice" in prompt
-    assert "Skip guides for ordinary facts and calculations" in prompt
+    rule = (contract.FOLDER / "prompts/work/guides.md").read_text(encoding="utf-8").strip()
+    assert rule in prompt
+    assert prompt.index(rule) < prompt.index("Use no_action for plain answers")
     assert "explicit source requests, including follow-ups" in prompt
     assert "Cite only sources read this turn" in prompt
 
@@ -1894,7 +1885,7 @@ def test_an_answer_belongs_to_the_users_own_request_that_was_asked_about(
     model = _model(
         [],
         ("write_file", {"path": "icon.svg", "content": "<svg/>"}),
-        ("site_manage", {"action": "public", "id": GARDEN}),
+        ("site_change", {"action": "public", "site": GARDEN}),
         scope_reply=lambda: _project_vote({"label": "CHANGE", "continuation": True}),
         decisions=decisions,
     )

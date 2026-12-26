@@ -1768,7 +1768,6 @@ dependencies = [
  "jarvis-system",
  "jarvis-toolbox",
  "jarvis-tools-artifacts",
- "jarvis-tools-guides",
  "jarvis-tools-memory",
  "jarvis-tools-pc",
  "jarvis-tools-processes",

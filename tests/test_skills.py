@@ -86,13 +86,7 @@ def test_an_owner_skill_is_listed_marked_and_readable(mine: Path) -> None:
 
 
 def test_no_owner_folder_means_only_the_shipped_skills(tmp_path: Path) -> None:
-    local = tuple(
-        s
-        for s in skills.shipped()
-        if s.name not in {"frontend-design", "rendered-ui", "security-guidance"}
-    )
-    assert skills.available(tmp_path / "missing") == local
-    assert [s.name for s in skills.of_web()] == [s.name for s in skills.shipped()]
+    assert skills.available(tmp_path / "missing") == skills.shipped()
 
 
 @pytest.mark.parametrize(
@@ -235,13 +229,13 @@ def test_a_change_counts_from_the_next_start_so_prompt_and_tool_agree() -> None:
     mine.mkdir(parents=True, mode=0o700)
     _write(mine, "watch-sales.md", SKILL)
     guides = guides_for(Config())
-    first = guides.every(web=False)
+    first = guides.every()
     _write(mine, "added-later.md", SKILL)
 
     again = guides_for(Config())
-    (op,) = again.read_skill(3000, {}, web=False)
+    (op,) = again.read_skill(3000, {})
 
-    assert again.every(web=False) == first
+    assert again.every() == first
     assert {s.name for s in first} == set(op.parameters["properties"]["name"]["enum"])
 
 
@@ -542,20 +536,14 @@ def test_the_skills_repeat_no_rule_the_core_prompt_already_gives(home: Path) -> 
         assert repeated not in text
 
 
-def test_research_and_rendered_skills_require_their_actual_operations() -> None:
-    for offered in ({"web_search"}, {"web_read"}, {"browser_preview"}, {"read_file"}):
+def test_research_skills_require_their_actual_operations() -> None:
+    for offered in ({"web_search"}, {"web_read"}, {"read_file"}):
         found = {s.name for s in skills.usable(skills.shipped(), offered.__contains__)}
-        assert found.isdisjoint({"web-research", "game-lookup", "rendered-ui", "files"})
-    found = {
-        s.name
-        for s in skills.usable(skills.shipped(), {"browser_preview", "browser_act"}.__contains__)
-    }
-    assert "rendered-ui" in found
+        assert found.isdisjoint({"web-research", "game-lookup", "files"})
 
 
-@pytest.mark.parametrize("web", [False, True])
-def test_rea_requires_the_coding_shell(web: bool) -> None:
-    guides = skills.of_web() if web else skills.available()
+def test_rea_requires_the_coding_shell() -> None:
+    guides = skills.available()
     enabled = skills.usable(guides, {"run_command"}.__contains__)
     op = skills.skill_operation(enabled)
     args = {"name": "rea"}
@@ -573,12 +561,3 @@ def test_security_guidance_is_not_a_desktop_default(
 ) -> None:
     assert "security-guidance" not in app.system_prompt(Config(), channel, coding=True)
     assert "security-guidance" not in {s.name for s in skills.available(mine)}
-
-
-def test_web_security_guidance_does_not_replace_a_private_skill(mine: Path) -> None:
-    _write(mine, "security-guidance.md", SKILL)
-    private = next(s for s in skills.available(mine) if s.name == "security-guidance")
-    assert private.owner
-    web = next(s for s in skills.of_web() if s.name == "security-guidance")
-    assert not web.owner
-    assert web.body != private.body

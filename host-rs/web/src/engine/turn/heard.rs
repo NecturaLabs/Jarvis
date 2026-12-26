@@ -97,7 +97,6 @@ pub fn origin_gives_addresses(origin: &str) -> bool {
 pub fn known_as(name: &str) -> &str {
     match name {
         "list_files" => "list_dir",
-        "keep_instruction" => "remember",
         name => name,
     }
 }

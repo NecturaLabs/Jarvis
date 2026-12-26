@@ -232,7 +232,7 @@ def _online(serves: _Serves) -> dict[str, Any]:
     serves.model.scope = allows("CHANGE", site="build")
     serves.model.answers = [
         called("browser_preview", path="tides/index.html"),
-        called("site_manage", action="build", path="tides", title="Tides"),
+        called("site_change", action="publish", folder="tides", title="Tides"),
         said("Your site is ready."),
         said("Tides"),
     ]
@@ -244,10 +244,11 @@ def _changed(
 ) -> dict[str, Any]:
     """Have a request change the site after the calls `before`, and return its last event."""
     scope = {"public_request": words} if given["action"] == "public" else {}
-    serves.model.scope = allows("CHANGE", site=given["action"], **scope)
+    meant = "build" if given["action"] == "update" else given["action"]
+    serves.model.scope = allows("CHANGE", site=meant, **scope)
     serves.model.answers = [
         *before,
-        called("site_manage", "s", id=site["url"].split("/")[2], **given),
+        called("site_change", "s", site=site["url"].split("/")[2], **given),
         said("Done."),
     ]
     done = serves.asks(words, chat=serves.chat)
@@ -274,7 +275,10 @@ def test_a_site_is_online_once_its_request_is_done(server: _Serves) -> None:
     assert server.gets(site["url"]).status_code == 404
     acts = ("model_call", "tool_call", "tool_result", "tool_outcome")
     changed = ("request", *acts, "model_call", "reply")
-    assert server.audit() == ["request", *acts, *acts, "model_call", "reply", *changed, *changed]
+    # The first request loads its tools, which then stay in the chat.
+    loads = ("model_call", "tool_outcome")
+    first = ("request", *loads, *acts, *acts, "model_call", "reply")
+    assert server.audit() == [*first, *changed, *changed]
 
 
 def test_each_change_of_a_site_is_made_as_it_was_asked(server: _Serves) -> None:
@@ -288,7 +292,7 @@ def test_each_change_of_a_site_is_made_as_it_was_asked(server: _Serves) -> None:
     (server.workspace / "tides" / "index.html").write_text("Low water at six.")
     assert shows("owner") == PAGE
     looks = called("browser_preview", path="tides/index.html")
-    built = _changed(server, site, "Update the site Tides.", looks, action="build", path="tides")
+    built = _changed(server, site, "Update the site Tides.", looks, action="update")
     assert built["site"] == site | {"revision": 2}
     assert shows("owner") == "Low water at six."
     _changed(server, site, "Publish the site Tides for everybody.", action="public")
@@ -332,8 +336,8 @@ def _asks_of_a_site(
     meant = {"site_meant": "unnamed", "site_words": "it"}
     serves.model.scope = allows(label, site=action, **meant, **scope)
     serves.model.answers = [
-        called("site_manage", "l", action="list"),
-        called("site_manage", "s", action=action, id=key),
+        called("site_list", "l"),
+        called("site_change", "s", action=action, site=key),
         said(reply),
     ]
     done = serves.asks(words, chat=serves.chat)
@@ -384,17 +388,17 @@ def test_a_site_that_the_user_stopped_is_not_told_as_online_and_is_hosted_again(
     words = "Make it public please."
     server.model.scope = allows("CHANGE", site="public", public_request=words)
     server.model.answers = [
-        called("site_manage", "i", action="inspect", id=key),  # refused: it is gone
-        called("site_manage", "l", action="list"),
+        called("site_change", "i", action="inspect", site=key),  # refused: it is gone
+        called("site_list", "l"),
         called("browser_preview", path="tides/index.html"),
-        called("site_manage", action="build", path="tides", title="Tides", visibility="public"),
+        called("site_change", action="publish", folder="tides", title="Tides", visibility="public"),
         said("Your site is ready."),
     ]
     again = server.asks(words, chat=server.chat)
     asked = server.model.asked[before:]
     # It stands beside the words, not in what the chat holds as text of others.
-    now = json.loads(asked[0])["messages"][-1]["content"]
-    assert words in now
+    messages = json.loads(asked[0])["messages"]
+    now = next(str(m["content"]) for m in messages if words in str(m["content"]))
     assert offline.decode() in now
     assert any(b"None of the user's sites is online now" in said for said in asked)
     assert again["site"]["visibility"] == "public"
@@ -428,7 +432,7 @@ def test_words_that_come_after_a_wish_to_publish_take_it_back(server: _Serves) -
     words = "Publish the folder tides for everybody."
     server.model.scope = allows("CHANGE", site="public", public_request=words, site_meant="new")
     server.model.answers = [
-        called("site_manage", action="build", path="tides", title="Tides", visibility="public"),
+        called("site_change", action="publish", folder="tides", title="Tides", visibility="public"),
         said("Your site is ready."),
         said("It waits."),
     ]
@@ -457,7 +461,7 @@ def test_a_site_that_changed_meanwhile_is_left_as_it_is(server: _Serves) -> None
 
     server.model.scope = allows("CHANGE", site="stop")
     server.model.answers = [
-        called("site_manage", "s", id=key, action="stop"),
+        called("site_change", "s", site=key, action="stop"),
         said("It is offline."),
     ]
     with pytest.MonkeyPatch.context() as patch:
@@ -670,7 +674,7 @@ def test_a_video_is_watched_and_its_pictures_are_seen(tmp_path: Path) -> None:
         seen = next(asked for asked in server.model.asked if b"The harbour is full" in asked)
         assert b"data:image/" in seen
         assert _kinds(page.told()) == [
-            *("run", "started", "thought", "context", *RAN, "text", "done"),
+            *("run", "started", "thought", "context", "thought", *RAN, "text", "done"),
         ]
 
 
@@ -724,7 +728,7 @@ def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
         patch.setattr(server.model, "comes", comes)
         server.model.scope = allows("CHANGE", site="stop")
         server.model.answers = [
-            called("site_manage", "s", id=key, action="stop"),
+            called("site_change", "s", site=key, action="stop"),
             *(said("It is offline.") for _ in range(3)),
         ]
         with server.page("Take the site Tides offline.", chat=server.chat) as page:
@@ -752,7 +756,7 @@ def _makes_a_site(server: _Serves, comes: Callable[[], None]) -> pytest.MonkeyPa
     server.model.scope = allows("CHANGE", site="build")
     server.model.answers = [
         called("browser_preview", path="tides/index.html"),
-        called("site_manage", action="build", path="tides", title="Tides"),
+        called("site_change", action="publish", folder="tides", title="Tides"),
         said("Your site is ready."),
         said("Tides"),
     ]

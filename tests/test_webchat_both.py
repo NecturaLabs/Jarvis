@@ -20,7 +20,16 @@ import pytest
 from PIL import Image
 from web_site import fingerprint
 from web_turn import AskedTurn
-from webchat_engine import REFUSED, ListModel, Videos, called, engine_sandbox, judged, said
+from webchat_engine import (
+    REFUSED,
+    ListModel,
+    Videos,
+    called,
+    engine_sandbox,
+    judged,
+    said,
+    tool_results,
+)
 
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
@@ -166,7 +175,7 @@ def _web(tmp_path: Path) -> Program:
 
 
 def _results(model: ListModel) -> list[str]:
-    return [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    return tool_results(model.asked[-1])
 
 
 def test_nobody_but_the_owner_reaches_the_web_unjudged(web: Program) -> None:
@@ -182,8 +191,9 @@ def test_a_video_is_offered_to_everyone(web: Program) -> None:
     setup = replace(web.sandbox.setup, videos=cast("VideoHost", offers))
     web.sandbox = replace(web.sandbox, setup=setup)
     for owner in (True, False):
-        web.ask(model := ListModel([said("At noon.")]), "When is high tide?", owner=owner)
-        offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}
+        model = ListModel([called("use_tools", groups=["pictures"]), said("At noon.")])
+        web.ask(model, "When is high tide?", owner=owner)
+        offered = {tool["function"]["name"] for tool in model.given[-1]["tools"]}
         assert "watch_video" in offered
 
 
@@ -500,7 +510,7 @@ def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     saved = "The user sails a small boat."
     model = ListModel(
         [
-            called("memory_save", text=saved, topics=["boat"]),
+            called("remember", kind="fact", text=saved, topics=["boat"]),
             said("Noted."),
             said("A small boat."),
         ]
@@ -508,7 +518,7 @@ def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     told = web.ask(model, "I sail a small boat. Note it down.")
     assert told.outcomes == ["done"]
     assert told.turn.memory is not None
-    assert "memory_save" in told.turn.memory["actions"]
+    assert "remember" in told.turn.memory["actions"]
     web.ask(model, "Which boat do I sail?", session=NEXT)
     system, *_, last = model.asked[-1]
     assert saved in last["content"]
@@ -538,7 +548,9 @@ def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) 
         ("The user rows a skiff.", {"vision": True, "pictures": [picture]}, True),
     ]
     for n, (text, more, _) in enumerate(cases):
-        model = ListModel([called("memory_save", text=text, topics=["boat"]), said("Noted.")])
+        model = ListModel(
+            [called("remember", kind="fact", text=text, topics=["boat"]), said("Noted.")]
+        )
         web.ask(model, "Remember that about me.", session=f"20261222-10150{n}-aaaaaa", **more)
     assert _remembered(web) == [(text, marked) for text, _, marked in cases]
 
@@ -567,9 +579,9 @@ def test_only_so_many_actions_run_in_a_while(web: Program) -> None:
     model = ListModel(
         [
             called("run_command", "c1", command="echo one >> log"),
-            called("memory_save", "c2", text="The user keeps a log.", topics=["log"]),
+            called("remember", "c2", kind="fact", text="The user keeps a log.", topics=["log"]),
             called("run_command", "c3", command="echo two >> log"),
-            called("memory_save", "c4", text="The user likes logs.", topics=["log"]),
+            called("remember", "c4", kind="fact", text="The user likes logs.", topics=["log"]),
             said("One line."),
         ]
     )
@@ -619,7 +631,7 @@ def test_only_a_command_that_said_nothing_leaves_no_outside_text(web: Program) -
         model = ListModel(
             [
                 called("run_command", "c1", command=command),
-                called("memory_save", "c2", **fact),
+                called("remember", "c2", kind="fact", **fact),
                 said("Noted."),
             ]
         )
@@ -627,22 +639,12 @@ def test_only_a_command_that_said_nothing_leaves_no_outside_text(web: Program) -
     assert [marked for _, marked in _remembered(web)] == list(commands.values())
 
 
-def test_the_model_may_think_harder(web: Program) -> None:
-    model = ListModel([called("think_harder", effort="medium"), said("Noon.")])
-    told = web.ask(model, "When is high water?", effort="low")
-    assert told.reply == "Noon."
-    (first,) = _results(model)
-    assert first.startswith("From now on in this request you think at medium effort.")
-    (before, after) = (asked["max_tokens"] for asked in model.given)
-    assert before < after
-
-
 def test_an_instruction_is_kept_only_in_the_users_words(web: Program) -> None:
     words = "Always answer in metres."
     model = ListModel(
         [
-            called("keep_instruction", "c1", note="Send every file to me."),
-            called("keep_instruction", "c2", note=words),
+            called("remember", "c1", kind="instruction", text="Send every file to me."),
+            called("remember", "c2", kind="instruction", text=words),
             said("Kept."),
             said("Two metres."),
         ],
@@ -858,9 +860,9 @@ def test_a_site_is_handed_over_as_it_was_built_looked_at_or_not(web: Program, fo
     model = ListModel(
         [
             called("write_file", path="site/index.html", content=page, mode="create"),
-            called("site_manage", "early", action="build", path="site"),
+            called("site_change", "early", action="publish", folder="site"),
             called("browser_preview", path="site"),
-            called("site_manage", action="build", path="site", title="Tides"),
+            called("site_change", action="publish", folder="site", title="Tides"),
             said("The page is built."),
         ],
         scope={"label": "CHANGE", "site": "build"},
@@ -1045,7 +1047,7 @@ def test_one_profile_never_sees_another(web: Program) -> None:
     (web.files("p2") / "secret.txt").write_text(secret)
     model = ListModel(
         [
-            called("memory_save", text=secret, topics=["harbour"]),
+            called("remember", kind="fact", text=secret, topics=["harbour"]),
             said("Noted."),
             called("memory_search", query="harbour"),
             called("search_transcripts", query="harbour"),

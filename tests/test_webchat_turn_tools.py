@@ -33,7 +33,7 @@ import json, os, sys, time
 HUNG = sys.argv[0] + ".hung"  # Only one call hangs, and once.
 FINISHES = HOW_IT_FINISHES
 FOUND = ["web_search", "tide_table", "web_read"]
-CHANGES = ["tide_save", "artifact_update", "browser_act", "site_manage", "show_image"]
+CHANGES = ["tide_save", "artifact_update", "browser_act", "site_change", "show_image"]
 WORDS = ["query", "path", "text", "depth", "url", "does"]
 TAKES = {name: {"type": "string"} for name in WORDS}
 def tool(name):
@@ -372,7 +372,7 @@ def test_what_the_tools_did_of_a_site_is_kept_and_nobody_is_asked_whether_it_is_
 ) -> None:
     finishes(beside, notes=["Checked it.", 5], checked=True, site_change=CHANGE)
     told = beside.ask(
-        uses("site_manage", gives=gives("Ready.", origin="own")), said("It is there."),
+        uses("site_change", gives=gives("Ready.", origin="own")), said("It is there."),
         words="Make a site.", turn=owner(),
     )  # fmt: skip
     (finish,) = [one for one in told.tools if "finish" in one]
@@ -389,7 +389,7 @@ def test_a_site_that_nobody_can_say_is_done_changes_nothing(beside: Asks, how: s
     ends = {"ends": True} if how == "gone" else {}
     answer = 500 if how == "failed" else said("It is there.")
     told = beside.ask(
-        uses("site_manage", gives=gives("Ready.", origin="own"), **ends),
+        uses("site_change", gives=gives("Ready.", origin="own"), **ends),
         *([400] if how == "failed" else [answer]), words="Make a site.", turn=owner(),
     )  # fmt: skip
     assert not told.site_change
@@ -412,7 +412,7 @@ def test_a_restart_goes_on_with_what_the_tools_did(beside: Asks) -> None:
     asked = (
         uses("web_search", query="tides", gives=gives(origin="shell", text="https://a.example/1")),
         uses("web_search", key="b", query="b", gives=gives()),
-        uses("site_manage", gives=gives("Ready.", origin="own")),
+        uses("site_change", gives=gives("Ready.", origin="own")),
         said("At noon."),
     )
     first = beside.ask(*asked, words="Make a site.", turn=owner())
@@ -517,7 +517,7 @@ STOPS: dict[str, tuple[list[Any], dict[str, Any]]] = {
         {"stops": has_begun},
     ),
     "the end of a site": (
-        [uses("site_manage", gives=gives("Ready.", origin="own")), said("It is there.")],
+        [uses("site_change", gives=gives("Ready.", origin="own")), said("It is there.")],
         {"stops": is_asked},
     ),
     "words that were added": ([said("At noon.")], {"stops": 2, "adds": {1: "And low water?"}}),

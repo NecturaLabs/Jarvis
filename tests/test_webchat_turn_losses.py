@@ -50,7 +50,7 @@ def _calls(told: Told) -> list[str]:
 SEARCH = uses("web_search", query="tides", gives=gives())
 SLOW = uses("web_search", query="tides", hangs=60, gives=gives())
 SAVES = uses("tide_save", hangs=60, gives=gives("Saved.", origin="own"))
-SITE = uses("site_manage", gives=gives("Ready.", origin="own"))
+SITE = uses("site_change", gives=gives("Ready.", origin="own"))
 TOUCH = called("run_command", command="echo once >> began; sleep 60")
 # By the step: the answers before the loss, when it comes, and the answers after it.
 LOSSES: dict[str, tuple[list[Any], object, list[Any]]] = {
@@ -84,7 +84,7 @@ def test_a_request_goes_on_after_its_server_was_lost_at_every_step(beside: Asks,
     calls = _calls(told)
     assert calls.count("tide_save") == (step == "a tool that changes something")
     is_ready = step == "the end of a site"
-    assert calls.count("site_manage") == is_ready
+    assert calls.count("site_change") == is_ready
     # The tools of the server that goes on know nothing of a change that was ready.
     assert (contract.TEXTS["site_check"]["incomplete"] in told.ended) == is_ready
     if "began" in told.files:

@@ -1520,6 +1520,9 @@ impl<H: Host> Runtime<H> {
                     "outcome":display_outcome(&receipt),"reason":receipt["reason"],
                     "exit_code":result["exit_code"],"text":redacted(&text),
                     "seconds":(seconds * 10.).round() / 10.});
+                if let Some(text) = result["project_notes"]["text"].as_str() {
+                    event["project_notes"] = json!(text);
+                }
                 if kind == "read_file" && ok && result["whole"] == true && length <= room {
                     event["read"] = json!({"path":result["path"],"revision":result["revision"]});
                 }
@@ -1549,6 +1552,11 @@ impl<H: Host> Runtime<H> {
                 if kind == "read_file" && ok {
                     content = format!("[S{}] {content}", self.sources.len());
                 }
+            }
+            if let Some(path) = result["project_notes"]["path"].as_str() {
+                let text = result["project_notes"]["text"].as_str();
+                state.outside.extend(text.map(str::to_owned));
+                content.push_str(&notes::project(path, text));
             }
             if ok
                 && defined.is_some()

@@ -386,36 +386,29 @@ public sharing while retaining access, rollback, privacy and stop controls.
 ## Profiles and tools
 
 Every tester's requests have their own filesystem view, processes, and Jarvis state. A profile keeps up
-to 100 conversations and 100 turns per conversation. Browser chat uses written-agent instructions
-and container-scoped skills and `about_jarvis` facts (never exposing host paths, desktop services,
-or internal overrides). Web search uses the host's configured search endpoint. A follow-up
+to 100 conversations and 100 turns per conversation. Asked about itself, Jarvis points to Diagnostics. Web search uses the host's configured search endpoint. A follow-up
 can read a recent web search result, Reddit thread, or image from the same chat. Jarvis keeps those
 admitted links, post IDs, and image IDs with that chat, not with the whole profile. Links in earlier
 messages do not get permission to open just because they appear in the conversation. Jarvis still
 checks the destination before every fetch.
 
-Jarvis matches tasks to the skills available in that workspace. For code that
-handles permissions, secrets, external input, files or network requests, the
-prompt directs Jarvis to read the built-in `security-guidance` skill. Jarvis
-reads it from the installed package. Workspace files and host plugins cannot
-replace it. Reading a skill grants no additional access.
+Jarvis reads the same short guides as in the [terminal client](reference/chat.md): repairs, security, interface design,
+starting a project, tests, databases, games, linting, documentation, and testing a page that runs. They are part of the
+program. Files of the workspace and plugins cannot replace them, and a guide can never authorize a tool. For code that
+handles permissions, secrets, external input, files or network requests, the prompt has Jarvis read the security guide.
+
+A project can say how it is laid out, built and tested in `.jarvis/AGENTS.md`. When a request reads or writes its first
+file, Jarvis gets the nearest of these files above it, once. It counts as text from outside, not as your words, since a
+project may be a copy of somebody else's: a command cannot contact a host that only these notes name. Jarvis skips a
+file that is a link or longer than 8 KiB, and says so.
 
 For a plain answer the model can reply directly on its first turn. It is
 still offered the same permitted tools. The prompt asks Jarvis to
 avoid network tools when the user rules out browsing and never guess
 current facts.
 
-Jarvis lists only skills whose tools the profile can use. The guide to files is left out:
-it explains the file tools of the voice agent, and the engine has its own. Jarvis can
-request several at once, read the remaining parts and reconsider its choices
-when new facts or instructions change the task. If a long turn drops a
-guide page, one reread of that page is allowed. A guide can never
-authorize a tool. When the profile offers both guides, the prompt pairs
-security guidance with interface design for sign-in screens and with
-coding guidance for access-control repairs. Both reads can run together
-before the model plans, inspects or answers. The same guidance applies
-to short explanations and read-only reviews. The prompt tells Jarvis
-to skip guides for ordinary facts and calculations.
+Music, documents, artifacts, sites, the preview and making pictures are groups of tools that Jarvis loads when a
+request needs them, and they stay loaded in that chat. The other tools are always there.
 
 A reply holds Jarvis's own words alone. What failed or was refused is in Steps, and Jarvis is told to
 say it in the reply. One sentence is added when nobody knows how the last action ended, such as after
@@ -489,10 +482,7 @@ destination checks and closes when the turn ends. Local tools `browser_preview` 
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
 Questions, plans, ideas and reviews stay in chat unless you request a change or a saved
-result. For new interfaces and redesigns, Jarvis can read one design guide. It covers
-layout, type, contrast, keyboard navigation and motion. React performance advice applies
-to React projects. Apple conventions apply to Apple targets and Apple-inspired designs.
-A separate guide covers testing the rendered page when preview controls are available.
+result.
 
 A file that was read stays known during the request. After a restart Jarvis opens a new preview.
 

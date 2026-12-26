@@ -1,6 +1,9 @@
 //! The files of `contracts/operations/`, and the other contracts that they take values from.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::LazyLock,
+};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -71,7 +74,7 @@ pub struct Index {
     groups: Vec<String>,
     pub fronts: HashMap<Front, Channel>,
     pub flags: Map<String, Value>,
-    classes: Classes,
+    pub classes: Classes,
     pub answer: Answer,
     /// What the agent itself asks of a look-up, beside the tool's own arguments.
     pub agent_arguments: Map<String, Value>,
@@ -82,10 +85,12 @@ pub struct Index {
 /// What `[boundaries.classes]` may name although no channel here has it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Classes {
+pub struct Classes {
     /// Every tool that needs one of these.
     flags: Vec<String>,
     names: Vec<String>,
+    /// Names of earlier versions, each with the tools that do its work now.
+    pub former: HashMap<String, Vec<String>>,
 }
 
 /// How much the model can write at once.
@@ -107,10 +112,23 @@ pub struct Engine {
     /// Its own tools by the one whose setting holds for them too.
     pub engine_calls: Map<String, Value>,
     pub takes_words_of: Vec<String>,
-    pub renamed: HashMap<String, String>,
-    pub without_guides: Vec<String>,
+    /// What the model has to load first, by the name of a tool or by what comes before its first `_`.
+    pub groups: HashMap<String, String>,
+    /// Tools that the model calls by one name, by that.
+    pub merged: BTreeMap<String, Merged>,
     /// Where results come from, by the name of a tool or by what comes before its first `_`.
     pub origins: HashMap<String, String>,
+}
+
+/// Several tools under one name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Merged {
+    pub of: Vec<String>,
+    pub description: String,
+    pub parameters: Value,
+    /// The arguments that say what a call acts on.
+    pub targets: Vec<String>,
 }
 
 /// One definition: a tool, or with an `@` in its name another one of the same tool.
@@ -198,7 +216,11 @@ pub fn always_offered(tool: &str) -> bool {
 /// Whether `[boundaries.classes]` may name `tool`: one that a channel of this computer has under some
 /// settings, or one of those that `index.json` adds.
 pub(crate) fn may_be_named(tool: &str) -> bool {
-    let Classes { flags, names } = &INDEX.classes;
+    let Classes {
+        flags,
+        names,
+        former,
+    } = &INDEX.classes;
     let is_added = |one: &Defined| one.rule.when.iter().any(|flag| flags.contains(flag));
     let is_had = |one: &Defined| {
         [Channel::Voice, Channel::Chat]
@@ -206,6 +228,7 @@ pub(crate) fn may_be_named(tool: &str) -> bool {
             .any(|channel| one.rule.holds(None, channel, &|_| true))
     };
     names.iter().any(|name| name == tool)
+        || former.contains_key(tool)
         || DEFINED
             .iter()
             .any(|one| one.tool() == tool && (is_added(one) || is_had(one)))

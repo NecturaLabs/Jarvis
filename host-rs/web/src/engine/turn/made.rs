@@ -11,9 +11,7 @@ use super::super::lines::category;
 
 type Object = Map<String, Value>;
 
-pub const SITES: &str = "site_manage";
-/// Its actions that change nothing.
-const LOOKS: [&str; 2] = ["list", "inspect"];
+pub const SITES: &str = "site_change";
 
 /// A call as the model wrote it.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,8 +126,7 @@ impl Calls {
         let how = category(event);
         *self.outcomes.entry(how).or_default() += 1;
         self.is_unsure = how == "uncertain";
-        let does = made.args.get("action").and_then(Value::as_str);
-        if made.name == SITES && !does.is_some_and(|does| LOOKS.contains(&does)) {
+        if made.name == SITES {
             self.is_site_ready = how == "ok";
             if self.is_site_ready {
                 self.staged = Staged::Now;
@@ -223,6 +220,15 @@ mod tests {
         value.as_object().cloned().unwrap()
     }
 
+    /// A look at the sites, or a change of one.
+    fn site(action: &str) -> Made {
+        let name = if action == "list" { "site_list" } else { SITES };
+        Made {
+            name: name.to_owned(),
+            args: event(json!({"action": action})),
+        }
+    }
+
     #[test]
     fn only_a_call_of_the_last_answer_begins_and_only_once() {
         let mut calls = Calls::default();
@@ -246,17 +252,14 @@ mod tests {
     fn the_last_change_of_a_site_that_was_tried_says_whether_one_is_ready() {
         let mut calls = Calls::default();
         for (action, how, is_ready) in [
-            ("inspect", "failed", false),
-            ("build", "failed", false),
-            ("build", "ok", true),
+            ("list", "failed", false),
+            ("publish", "failed", false),
+            ("publish", "ok", true),
             ("list", "ok", true),
-            ("inspect", "failed", true),
+            ("list", "failed", true),
             ("public", "failed", false),
         ] {
-            let made = Made {
-                name: SITES.to_owned(),
-                args: event(json!({"action": action})),
-            };
+            let made = site(action);
             calls.ended("a", &made, &event(json!({"outcome": how})));
             assert_eq!(calls.is_site_ready(), is_ready, "{action} {how}");
         }
@@ -264,24 +267,19 @@ mod tests {
 
     #[test]
     fn a_change_that_was_ready_is_lost_with_a_restart_unless_it_is_made_ready_again() {
-        let does = |action: &str| Made {
-            name: SITES.to_owned(),
-            args: event(json!({"action": action})),
-        };
         for (action, how, is_ready) in [
             ("stop", "ok", true),
             ("stop", "failed", false),
             ("list", "ok", false),
-            ("inspect", "ok", false),
         ] {
             let mut calls = Calls::default();
-            calls.ended("a", &does(action), &event(json!({"outcome": how})));
+            calls.ended("a", &site(action), &event(json!({"outcome": how})));
             assert!(!calls.has_lost_a_change());
             let mut again = Calls::default();
             again.restore(&calls.kept().into());
             assert_eq!(again.has_lost_a_change(), is_ready, "{action} {how}");
             assert_eq!(again.kept(), calls.kept());
-            again.ended("b", &does("stop"), &event(json!({"outcome": "ok"})));
+            again.ended("b", &site("stop"), &event(json!({"outcome": "ok"})));
             assert!(!again.has_lost_a_change());
         }
     }

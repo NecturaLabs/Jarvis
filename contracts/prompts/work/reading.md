@@ -1,0 +1,1 @@
+Read a short file whole, with read_file, not with cat or type. Of a long one read only the part you need: search for the words first and read around the match. Replace only a unique exact fragment and preserve input meanings/units. Stop changes after a denial.

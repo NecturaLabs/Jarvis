@@ -2,18 +2,13 @@
 
 use serde::Deserialize;
 
-use crate::{
-    Kind,
-    facts::{FACTS, say},
-    omarchy,
-};
+use crate::{Kind, facts::say, omarchy};
 
 /// What the prompt is for, and what may be listed in it.
 #[derive(Deserialize)]
 pub struct Args {
     pub(crate) guides: Vec<Listed>,
     pub(crate) omarchy: Vec<omarchy::Guide>,
-    pub(crate) web: bool,
     pub(crate) channel: String,
     pub(crate) coding: bool,
     /// The tools the model has. Without them every guide counts as usable.
@@ -52,9 +47,6 @@ pub fn section(args: &Args) -> String {
             && !args.always_on.contains(&guide.name)
     };
     let guides: Vec<&Listed> = args.guides.iter().filter(is_usable).collect();
-    if args.web {
-        return web(&guides);
-    }
     let by_voice = args.channel == "voice";
     let omarchy = args.omarchy.iter();
     let omarchy = omarchy.filter(|guide| omarchy::is_offered(&guide.name, by_voice, args.coding));
@@ -92,30 +84,4 @@ fn omarchy_section(lines: &[String]) -> String {
         return String::new();
     }
     say("prompt", "omarchy", &[("lines", &lines.join("\n"))])
-}
-
-fn web(guides: &[&Listed]) -> String {
-    if guides.is_empty() {
-        return String::new();
-    }
-    let says = |what| say("prompt", what, &[]);
-    let has = |name: &str| guides.iter().any(|guide| guide.name == name);
-    let mut lines = vec![says("web")];
-    lines.extend(guides.iter().map(|guide| {
-        let purpose = FACTS.web.purposes.get(&guide.name);
-        let about = purpose.unwrap_or(&guide.description);
-        line(&format!("read_skill {}", guide.name), "", about)
-    }));
-    let mut discovery = String::new();
-    if has("security-guidance") {
-        discovery = says("web_discovery");
-        if has("coding-workspace") {
-            lines.push(says("web_code_and_security"));
-        }
-        if has("frontend-design") {
-            lines.push(says("web_design_and_security"));
-        }
-    }
-    lines.push(say("prompt", "web_skip", &[("discovery", &discovery)]));
-    lines.join("\n")
 }

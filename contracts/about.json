@@ -15,7 +15,6 @@
     ]
   },
   "said": {
-    "web": "Name: {name}. This conversation: browser chat. Version: {version}. Context window: {context} tokens. Service status and server hardware: Settings, Diagnostics. The model and the software behind you are not shared.",
     "on": "on",
     "off": "off",
     "none": "none",

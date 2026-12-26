@@ -2,16 +2,8 @@
   "summary": "Jarvis itself: its version, model, voice, settings, limits, config files and which environment, live or sandbox, it runs in.",
   "operations": {
     "about_jarvis": {
-      "description": [
-        {
-          "$when": "!web",
-          "$say": "Your own facts: version, model, voice, wake word, boundaries, limits, files. Paths and settings come last, to give only if the owner asks."
-        },
-        {
-          "$when": "web",
-          "$say": "Your name, version and context window."
-        }
-      ],
+      "description": "Your own facts: version, model, voice, wake word, boundaries, limits, files. Paths and settings come last, to give only if the owner asks.",
+      "offered": {"not_to": ["web"]},
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
       "side_effect": false
     },

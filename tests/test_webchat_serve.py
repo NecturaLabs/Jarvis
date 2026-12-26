@@ -389,7 +389,9 @@ def _asked(step: Step, on: Asked, host: str = "") -> str:
     said = alike(port.sub("PORT", on.send(request)))
     if '"hardware": ' in said or '"now": ' in said:  # measured for each answer
         said = re.sub(r"(Content-Length: )\d+", r"\1LONG", said)
-        measured = r'("(?:percent|temp_c|used|vram_used)": )(?:[\d.]+|null)(?=[,}])'
+        # Bytes in use may look like a time of today.
+        number = r"(?:[\d.]+|NOW(?:[+-]\d+)?|null)"
+        measured = rf'("(?:percent|temp_c|used|vram_used)": ){number}(?=[,}}])'
         said = re.sub(measured, r"\1SOME", said)
     if about := re.search(r'"hardware": .*?(?=, "terms")', said):
         # What this computer is made of. It may be without a graphics card.

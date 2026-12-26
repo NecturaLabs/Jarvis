@@ -43,7 +43,6 @@ pub type Object = Map<String, Value>;
 pub trait Answers: Send + Sync {
     /// What the user's words ask for, and what the check read in them.
     fn scope(&self) -> Later<'_, (String, Object)>;
-    /// Whether a reply says that all of a site is done.
     /// For each address that no call named why it may not be reached, or "".
     fn follow(&self, addresses: Vec<String>) -> Later<'_, Vec<String>>;
 }

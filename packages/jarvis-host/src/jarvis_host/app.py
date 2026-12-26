@@ -599,7 +599,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
 
     def read_skill(offered: frozenset[str] | None = None) -> list[Operation]:
         values = skills.values_for(config, part_chars=write_part_chars(limits))
-        return guides.read_skill(limits.tool_text_chars, values, web=False, offered=offered)
+        return guides.read_skill(limits.tool_text_chars, values, offered=offered)
 
     shown = chat_pictures() if channel == "chat" else None
     memory = memory or memory_ops(paths.memory_file(), config.tools)

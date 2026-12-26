@@ -38,7 +38,13 @@ const ABOUT: [&str; 11] = CHOICES.at("step_about").list();
 /// Those of them that are words.
 const QUOTED: [&str; 4] = CHOICES.at("step_quoted").list();
 /// The page shows what these do in another way, or not at all.
-const HIDDEN: [&str; 4] = ["no_action", "think_harder", "stay_quiet", "todo_write"];
+const HIDDEN: [&str; 5] = [
+    "no_action",
+    "think_harder",
+    "stay_quiet",
+    "todo_write",
+    "use_tools",
+];
 /// Their arguments hold what a document says, or what is to be taken out of one.
 const UNTOLD: [&str; 5] = [
     "create_document",

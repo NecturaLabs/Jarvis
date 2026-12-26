@@ -52,6 +52,7 @@ HERE: Final = (
     "calculate",
     "list_files",
     "read_file",
+    "read_guide",
     "run_command",
     "search_files",
     "write_file",

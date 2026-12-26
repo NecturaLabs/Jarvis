@@ -828,6 +828,13 @@ impl Reads {
                 heard::plain(origin, text)
             });
         }
+        // A project's notes may be anybody's, so what they name is not named by the user: no command sends
+        // anything there on their account.
+        let notes = words("project_notes");
+        if !notes.is_empty() {
+            self.seen.insert(WEB.to_owned());
+            self.saw(heard::plain(WEB, notes));
+        }
         self.made.ended(key, &made, event);
         self.events.returned(key, known_as(name), event).await?;
         let came_from = self.made.came_from(key);

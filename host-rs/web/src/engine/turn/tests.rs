@@ -319,7 +319,8 @@ async fn the_next_request_of_a_chat_begins_with_what_the_last_one_learned() {
         assert_eq!(kept, known.as_object().cloned(), "{outcome}");
         assert_eq!(
             place.heard()[1]["chat"],
-            json!({"data": {"turns": []}, "meta": {}})
+            json!({"data": {"turns": [], "groups": []}, "meta": {}}),
+            "it keeps the groups that were loaded only where it was given a list of them"
         );
 
         let place = Place::new(DONE).await;
@@ -872,7 +873,7 @@ while read -r line; do
     printf '%s\n' "$line" >> "$TOLD"
     case "$line" in
         *'"describe"'*)
-            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" "$(tool site_manage true)" ;;
+            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" "$(tool site_change true)" ;;
         *'"finish"'*)
             printf '{"finished": {"reply": "It is there."}}\n' ;;
         *'"call"'*)

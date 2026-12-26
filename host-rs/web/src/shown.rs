@@ -32,7 +32,7 @@ const LONGEST_TODO: usize = LIMITS.at("todo").at("characters").whole();
 const LONGEST_TODOS: usize = MOST_TODOS * (LONGEST_TODO * 2 + 64);
 
 pub const LABELS: Json = CHOICES.at("step_label");
-pub const OPERATIONS: [&str; 35] = LABELS.names();
+pub const OPERATIONS: [&str; 37] = LABELS.names();
 const CATEGORIES: [&str; 18] = CHOICES.at("step_category").list();
 const OUTCOMES: [&str; 5] = CHOICES.at("step_outcome").names();
 const TODO_STATUS: [&str; 3] = CHOICES.at("todo_status").names();

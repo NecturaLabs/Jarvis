@@ -62,6 +62,17 @@ pub const SYSTEM: &str = include_str!("../../../contracts/guides/system.md");
 pub const CALLERS_GUIDE: &str = include_str!("../../../contracts/guides/callers.md");
 /// The security guide the server ships as a skill, with its front matter.
 pub const SECURITY_GUIDE: &str = include_str!("../../../contracts/guides/security-guidance.md");
+/// How work in a project is done, one rule a file, for the terminal client and Jarvis Web alike.
+pub mod work {
+    pub const CLEANUP: &str = include_str!("../../../contracts/prompts/work/cleanup.md");
+    pub const DONE: &str = include_str!("../../../contracts/prompts/work/done.md");
+    pub const GUIDES: &str = include_str!("../../../contracts/prompts/work/guides.md");
+    pub const INTERACTIVE: &str = include_str!("../../../contracts/prompts/work/interactive.md");
+    pub const READING: &str = include_str!("../../../contracts/prompts/work/reading.md");
+    pub const TESTS: &str = include_str!("../../../contracts/prompts/work/tests.md");
+    pub const TIDY: &str = include_str!("../../../contracts/prompts/work/tidy.md");
+    pub const TOGETHER: &str = include_str!("../../../contracts/prompts/work/together.md");
+}
 
 /// One value in an embedded JSON file. Every method can run at compile time, where a panic is a
 /// build error that names the line asking.

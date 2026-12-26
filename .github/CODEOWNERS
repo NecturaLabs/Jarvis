@@ -14,7 +14,6 @@
 /packages/jarvis/src/jarvis/artifacts.py       @Nectura
 /packages/jarvis/src/jarvis/operations.py      @Nectura
 /packages/jarvis/src/jarvis/hooks.py           @Nectura
-/packages/jarvis/src/jarvis/summaries.py       @Nectura
 /packages/jarvis/src/jarvis/gatewire.py        @Nectura
 /packages/jarvis/src/jarvis/grounding.py       @Nectura
 /host-rs/agent/                                @Nectura

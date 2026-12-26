@@ -394,7 +394,7 @@ impl<'a> Memories<'a> {
         });
         let about = |name: &str| told(Told::not_done(say(name, &[("id", &id.to_string())])));
         let (kept, name) = match saved {
-            Ok(Saved::Similar(close)) => return told(near(&close)),
+            Ok(Saved::Similar(close)) => return told(near(&close, self.whose)),
             Ok(Saved::Known(kept)) => (kept, "known"),
             Ok(Saved::New(kept)) => (kept, "kept"),
             Ok(Saved::Replaced(kept)) => (kept, "corrected"),
@@ -517,9 +517,13 @@ impl<'a> Memories<'a> {
 }
 
 /// Why a new fact was not kept: the memories it is close to, and what to do next.
-fn near(close: &[Memory]) -> Told {
+fn near(close: &[Memory], whose: Whose) -> Told {
     let id = close.first().map_or(0, |memory| memory.id).to_string();
-    let step = say("close_step", &[("id", &id)]);
+    let step = match whose {
+        Whose::Owner => "close_step",
+        Whose::Account => "close_step_web",
+    };
+    let step = say(step, &[("id", &id)]);
     let (data, outside) = shown(close);
     if outside {
         // The kept words may be a page's, so Jarvis's own stand beside them.

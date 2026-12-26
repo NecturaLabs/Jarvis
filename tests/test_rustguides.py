@@ -27,7 +27,6 @@ SHIPPED = GUIDE | {"name": "pc", "kind": "shipped", "requires": ["pc_stats"]}
 PLUGIN = GUIDE | {"name": "tidy:x", "kind": "plugin"}
 READ = {
     "desktop": [SHIPPED, GUIDE, PLUGIN],
-    "web": [SHIPPED],
     "left_out": [],
     "plugins": {
         "guides": [PLUGIN],
@@ -89,7 +88,7 @@ def test_the_program_lists_once_and_answers_for_both_tools_and_the_prompt(
     assert [guides.section(prompt), guides.section(prompt)] == ["The list."] * 2
     assert guides.loaded().text("chat") == "\nAlways.\n"
     offered = frozenset({"read_skill"})
-    (read,) = guides.read_skill(3000, VALUES, web=False, offered=offered)
+    (read,) = guides.read_skill(3000, VALUES, offered=offered)
     (of_omarchy,) = guides.os_skill(3000, "chat", coding=False)
     first = _run(read, {"name": "tidy:x", "part": 2})
     second = _run(of_omarchy, {"file": "omarchy/SKILL.md"})
@@ -127,8 +126,8 @@ def test_no_guide_is_listed_without_an_answer(program: Make, tmp_path: Path, bod
 
     assert not guides.section(Prompt("voice"))
     assert not guides.loaded().text("chat")
-    assert (guides.every(web=True), guides.every(web=False), guides.catalog()) == ((), (), ())
-    assert guides.read_skill(900, VALUES, web=False) == []
+    assert (guides.every(), guides.catalog()) == ((), ())
+    assert guides.read_skill(900, VALUES) == []
     assert guides.os_skill(900, "chat", coding=False) == []
 
 
@@ -182,14 +181,14 @@ def test_the_guides_are_asked_for_again_until_they_were_listed(
 
     assert guides.catalog() == ()
     assert [guide.name for guide in guides.catalog()] == ["omarchy"]
-    assert [guide.name for guide in guides.every(web=True)] == ["pc"]
+    assert [guide.name for guide in guides.every()] == ["pc", "mine", "tidy:x"]
 
 
 @pytest.mark.parametrize("answer", ["answer(hear())", "answer(hear(), done={'other': 1})"])
 def test_a_guide_without_an_answer_is_not_read(program: Make, tmp_path: Path, answer: str) -> None:
     script = program(f"answer(hear(), done={READ!r})\n{answer}\n{answer}\nhear()\n")
     guides = _guides(script, tmp_path)
-    (read,) = guides.read_skill(3000, VALUES, web=False)
+    (read,) = guides.read_skill(3000, VALUES)
     (of_omarchy,) = guides.os_skill(3000, "chat", coding=False)
 
     for asked, args in ((read, {"name": "pc"}), (of_omarchy, {"file": "omarchy/SKILL.md"})):
@@ -200,7 +199,7 @@ def test_a_guide_without_an_answer_is_not_read(program: Make, tmp_path: Path, an
 def test_why_a_guide_is_not_read_is_said(program: Make, tmp_path: Path) -> None:
     failed = {"kind": "operation", "text": "pc has only 1 parts."}
     script = program(f"answer(hear(), done={READ!r})\nanswer(hear(), failed={failed!r})\nhear()\n")
-    (read,) = _guides(script, tmp_path).read_skill(3000, VALUES, web=True)
+    (read,) = _guides(script, tmp_path).read_skill(3000, VALUES)
 
     with pytest.raises(OperationError, match="pc has only 1 parts"):
         _run(read, {"name": "pc", "part": 2})
@@ -212,7 +211,7 @@ def test_text_of_another_origin_than_the_guide_has_is_not_taken(
 ) -> None:
     given = {"text": "Said.", "note": "", "origin": origin}
     script = program(f"answer(hear(), done={READ!r})\nanswer(hear(), done={given!r})\nhear()\n")
-    (read,) = _guides(script, tmp_path).read_skill(3000, VALUES, web=False)
+    (read,) = _guides(script, tmp_path).read_skill(3000, VALUES)
 
     with pytest.raises(OperationError, match="could not be read just now"):
         _run(read, {"name": name})

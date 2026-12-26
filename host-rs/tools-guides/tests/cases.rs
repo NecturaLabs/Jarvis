@@ -197,12 +197,6 @@ fn guides_are_listed_as_the_shared_cases_say() {
             "omarchy": omarchy,
         });
         assert_eq!(found, case.found, "{}", case.about);
-        // The web has Jarvis's own and no others, whatever the user has.
-        assert_eq!(rows(&all["web"], "shipped").len(), 9);
-        assert_eq!(names(&all["web"]).len(), 9);
-        let workspace = include_str!("../../../contracts/guides/workspace-web.md");
-        assert_eq!(all["web"][0]["body"], workspace);
-        assert_ne!(all["desktop"][0]["body"], workspace);
     }
 }
 
@@ -277,7 +271,7 @@ fn a_call_that_cannot_be_read_is_left_to_python() {
     for (name, args) in [
         ("read_skill", json!({"part": -1})),
         ("os_skill", json!({})),
-        ("guides_prompt", json!({"web": true})),
+        ("guides_prompt", json!({"coding": true})),
         ("list_guides", json!({})),
         ("other", json!({})),
     ] {

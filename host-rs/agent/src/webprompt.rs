@@ -2,10 +2,10 @@
 
 use std::{collections::BTreeSet, sync::LazyLock};
 
+use jarvis_contracts::work;
 use jarvis_operations::{Channel, Operation, part};
 use jarvis_program::words::fill;
 use jarvis_settings::words::strip;
-use jarvis_tools_guides::{Library, Listed};
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -22,9 +22,8 @@ pub struct Asks<'a> {
     /// The settings of the account, as a request of the web runs under them.
     pub values: &'a Map<String, Value>,
     pub tools: &'a [Operation],
-    /// Tools the model has that another program runs. A guide may need them, too.
+    /// Tools the model has that another program runs.
     pub elsewhere: &'a [&'a str],
-    pub guides: &'a Library,
     /// Whether the account is of whom this Jarvis belongs to.
     pub is_owner: bool,
     /// Whether the model can be shown pictures.
@@ -87,12 +86,6 @@ impl Asks<'_> {
         let words = tens(reply_tokens).to_string();
         let format = told(&format!("chat-{}", text(of("chat"), "response_format")));
         let format = template(format.trim_end_matches('\n'), &[("words", &words)]);
-        let has = offered.iter().chain(self.elsewhere);
-        let guides = self.guides.prompt(Listed {
-            channel: "chat",
-            coding: false,
-            offered: has.map(ToString::to_string).collect(),
-        });
         let rule = |name: &str, kind: &str| SAID.rules[name][kind].as_str();
         let undo = if offered.contains("spotify_queue") {
             "web"
@@ -116,7 +109,14 @@ impl Asks<'_> {
             ("about_rule", rule("about_rule", "web")),
             ("undo_rule", rule("undo_rule", undo)),
             ("site_check", site_check),
-            ("skills", &guides.0),
+            ("guides", work::GUIDES.trim_end()),
+            ("reading", work::READING.trim_end()),
+            ("tidy", work::TIDY.trim_end()),
+            ("together", work::TOGETHER.trim_end()),
+            ("cleanup", work::CLEANUP.trim_end()),
+            ("tests", work::TESTS.trim_end()),
+            ("done", work::DONE.trim_end()),
+            ("interactive", work::INTERACTIVE.trim_end()),
             ("identity", &fill(&SAID.persona.name, &[("name", name)])),
             ("persona", &persona(of("persona"))),
             ("version", self.version),

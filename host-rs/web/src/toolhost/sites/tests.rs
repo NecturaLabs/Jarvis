@@ -79,7 +79,7 @@ impl Asks {
         run(
             &mut sites,
             &mut turn,
-            json!({"action": action, "id": row["id"], "title": "New"}),
+            json!({"action": of_tool(action), "site": row["id"], "title": "New"}),
         )?;
         sites
             .finished(&turn.record)
@@ -87,9 +87,14 @@ impl Asks {
     }
 }
 
+/// What the tool calls an action of the server.
+fn of_tool(action: &str) -> &str {
+    if action == "build" { "update" } else { action }
+}
+
 fn run(sites: &mut Sites, turn: &mut Turn, given: Value) -> Result<Done, String> {
     let (mut ask, request) = (turn.scoped(), turn.request.clone());
-    let done = sites.run(&mut turn.record, &args(given), &request, &mut ask);
+    let done = sites.change(&mut turn.record, &args(given), &request, &mut ask);
     done.map_err(|no| no.text.into_owned())
 }
 
@@ -103,47 +108,60 @@ fn set(turn: &mut Turn, task: &[(&str, &str)]) {
 }
 
 #[test]
-fn sites_are_listed_shown_and_changed_by_their_id() -> Result<()> {
+fn sites_are_listed_and_changed_by_what_they_are_called() -> Result<()> {
     let (mut turn, row) = (Turn::new(&[])?, bay());
-    let mut sites = Sites::new(vec![row.clone()], String::new(), false);
-    let list = run(&mut sites, &mut turn, json!({"action": "list"})).unwrap();
+    let mut sites = Sites::new(vec![row.clone(), tides()], String::new(), false);
+    let list = sites.list();
     assert_eq!(
         (list.text, &*list.origin),
-        (json!([row]).to_string(), "file")
+        (json!([row, tides()]).to_string(), "file")
     );
     // An earlier reply may say otherwise.
-    let lists = |rows: &[Value], turn: &mut Turn| {
-        let mut sites = Sites::new(rows.to_vec(), String::new(), false);
-        run(&mut sites, turn, json!({"action": "list"})).map(|done| done.text)
-    };
-    let none = SAID.at("none_hosted").words();
-    assert_eq!(lists(&[], &mut turn).unwrap(), none);
+    let lists = |rows: &[Value]| Sites::new(rows.to_vec(), String::new(), false).list().text;
+    assert_eq!(lists(&[]), SAID.at("none_hosted").words());
     let mut expired = row.clone();
     expired["live"] = false.into();
-    let told = lists(&[expired], &mut turn).unwrap();
+    let told = lists(&[expired]);
     assert!(told.ends_with(SAID.at("only_live").words()), "{told}");
-    let shown = run(
-        &mut sites,
-        &mut turn,
-        json!({"action": "inspect", "id": row["id"]}),
-    );
-    assert_eq!(shown.map(|done| done.text), Ok(row.to_string()));
-    let other = run(
-        &mut sites,
-        &mut turn,
-        json!({"action": "inspect", "id": "b".repeat(32)}),
-    );
-    assert!(other.is_err_and(|why| why.contains("matching site")));
+    let mut stops = |name: &str, sites: &mut Sites| {
+        sites
+            .rows
+            .iter_mut()
+            .for_each(|row| row["visibility"] = "private".into());
+        run(sites, &mut turn, json!({"action": "stop", "site": name}))?;
+        Ok::<_, String>(sites.finished(&turn.record).unwrap_or_default()["id"].clone())
+    };
+    let id = field(&row, "id").to_owned();
+    for name in [
+        &*id,
+        "bay",
+        "bay/",
+        "/workspace/bay",
+        "lantern BAY",
+        " Lantern bay ",
+        "/s/bay/",
+    ] {
+        assert_eq!(stops(name, &mut sites), Ok(row["id"].clone()), "{name}");
+    }
+    let none = SAID.at("no_such_site").words();
+    for name in ["harbour", "ba", &"c".repeat(32), "..", "/", "/workspace"] {
+        assert_eq!(stops(name, &mut sites), Err(none.to_owned()), "{name}");
+    }
+    sites.rows[1]["title"] = "Lantern Bay".into();
+    let several = SAID.at("several").words();
+    assert_eq!(stops("Lantern bay", &mut sites), Err(several.to_owned()));
+    assert_eq!(stops("tides", &mut sites), Ok(tides()["id"].clone()));
+    let mut sites = Sites::new(vec![row.clone()], String::new(), false);
     // Without an ID it is a page that is not hosted yet.
     for action in ["public", "private", "rename"] {
-        let given = json!({"action": action, "path": "artifacts/research/tides.html"});
+        let given = json!({"action": action, "folder": "artifacts/research/tides.html"});
         let why = run(&mut sites, &mut turn, given);
         assert!(
-            why.is_err_and(|why| why.contains("action=build")),
+            why.is_err_and(|why| why.contains("action=publish")),
             "{action}"
         );
     }
-    let page = json!({"action": "build", "path": "artifacts/research/tides.html"});
+    let page = json!({"action": "publish", "folder": "artifacts/research/tides.html"});
     let why = run(&mut sites, &mut turn, page);
     assert!(why.is_err_and(|why| why.contains("copy the page there as index.html")));
     let words = "Rename Lantern bay to Spring.";
@@ -151,7 +169,7 @@ fn sites_are_listed_shown_and_changed_by_their_id() -> Result<()> {
         &mut turn,
         &[("words", words), ("scope", "CHANGE"), ("site", "rename")],
     );
-    let change = json!({"action": "rename", "id": row["id"]});
+    let change = json!({"action": "rename", "site": row["id"]});
     let untitled = run(&mut sites, &mut turn, change.clone());
     assert!(untitled.is_err_and(|why| why.contains("title")));
     let mut titled = change;
@@ -161,8 +179,8 @@ fn sites_are_listed_shown_and_changed_by_their_id() -> Result<()> {
     assert!(foreign.is_err_and(|why| why.contains("direct user")));
     turn.request.foreign = false;
     assert!(run(&mut sites, &mut turn, titled.clone()).is_ok());
-    titled["revision"] = 1.into();
-    assert_eq!(sites.finished(&turn.record), Some(titled));
+    let plan = json!({"action": "rename", "title": "Spring", "id": row["id"], "revision": 1});
+    assert_eq!(sites.finished(&turn.record), Some(plan));
     Ok(())
 }
 
@@ -387,9 +405,9 @@ fn a_build_that_others_see_is_of_the_files_that_were_there() -> Result<()> {
         ("site", "build"),
     ];
     set(&mut turn, &task);
-    let build = json!({"action": "build", "id": row["id"], "ttl_hours": 5});
+    let build = json!({"action": "update", "site": row["id"], "ttl_hours": 5});
     let mut other = build.clone();
-    other["path"] = "other".into();
+    other["folder"] = "other".into();
     let elsewhere = run(&mut sites, &mut turn, other);
     assert!(elsewhere.is_err_and(|why| why.contains("own output")));
     // Words that ask for nothing of the kind change nothing that others see.
@@ -431,7 +449,7 @@ fn a_new_site_is_seen_by_everyone_only_where_the_words_and_the_call_say_so() -> 
             &mut turn,
             &[("words", &words), ("scope", "CHANGE"), ("site", wanted)],
         );
-        let mut build = json!({"action": "build", "path": "/workspace/demo/index.html"});
+        let mut build = json!({"action": "publish", "folder": "/workspace/demo/index.html"});
         let mut sites = Sites::new(Vec::new(), String::new(), false);
         run(&mut sites, &mut turn, build.clone()).unwrap();
         let plan = sites.finished(&turn.record).unwrap_or_default();
@@ -484,7 +502,7 @@ fn a_site_of_the_chat_that_went_offline_is_hosted_again_as_it_is() -> Result<()>
         let task = [("words", words), ("scope", "CHANGE"), ("site", "public")];
         set(&mut turn, &task);
         let mut sites = Sites::new(rows, link.into(), false);
-        let build = json!({"action": "build", "path": "demo", "visibility": "public"});
+        let build = json!({"action": "publish", "folder": "demo", "visibility": "public"});
         run(&mut sites, &mut turn, build).map(|_| sites.finished(&turn.record).unwrap_or_default())
     };
     let again = hosts("/s/gone/", vec![tides()]).unwrap();
@@ -510,7 +528,7 @@ fn what_only_the_user_sees_needs_no_wish_of_theirs() -> Result<()> {
         );
         set(&mut turn, task);
         let mut sites = Sites::new(rows, String::new(), false);
-        let mut given = json!({"action": "build", "path": "demo"});
+        let mut given = json!({"action": "publish", "folder": "demo"});
         for (name, value) in args(more) {
             given[name] = value;
         }
@@ -552,7 +570,7 @@ fn what_only_the_user_sees_needs_no_wish_of_theirs() -> Result<()> {
     assert_eq!(new["visibility"], "private");
     for action in ["stop", "resume", "rollback", "rename"] {
         let id = site("a", "", "")["id"].clone();
-        let change = json!({"action": action, "id": id, "title": "New"});
+        let change = json!({"action": action, "site": id, "title": "New"});
         let plan = built(seen_by("private"), "READ", &[], change.clone()).unwrap();
         assert_eq!((&plan["action"], &plan["id"]), (&json!(action), &id));
         let refused = built(seen_by("public"), "READ", &[], change);
@@ -563,7 +581,7 @@ fn what_only_the_user_sees_needs_no_wish_of_theirs() -> Result<()> {
         seen_by("private"),
         "READ",
         &[],
-        json!({"action": "public", "id": id}),
+        json!({"action": "public", "site": id}),
     );
     assert_eq!(opens.unwrap_err(), NOT_ASKED);
     Ok(())
@@ -593,7 +611,7 @@ fn no_site_is_made_of_what_lies_beside_the_workspace() -> Result<()> {
         "/proc/self",
     ] {
         let mut sites = Sites::new(Vec::new(), String::new(), false);
-        let build = json!({"action": "build", "path": path});
+        let build = json!({"action": "publish", "folder": path});
         assert!(run(&mut sites, &mut turn, build).is_err(), "{path}");
         assert_eq!(sites.finished(&turn.record), None, "{path}");
     }
@@ -602,7 +620,7 @@ fn no_site_is_made_of_what_lies_beside_the_workspace() -> Result<()> {
     run(
         &mut sites,
         &mut turn,
-        json!({"action": "build", "path": "demo"}),
+        json!({"action": "publish", "folder": "demo"}),
     )
     .unwrap();
     std::fs::remove_dir_all(turn.root().join("demo"))?;
@@ -625,7 +643,7 @@ fn a_site_that_is_yet_to_be_made_is_none_of_those_there_are() -> Result<()> {
     ];
     set(&mut turn, &task);
     let mut sites = Sites::new(vec![bay()], "/s/bay/".into(), false);
-    let mut build = json!({"action": "build", "path": "ferries", "title": "Ferries"});
+    let mut build = json!({"action": "publish", "folder": "ferries", "title": "Ferries"});
     build["visibility"] = "public".into();
     // Neither the words nor this request know that folder.
     assert!(run(&mut sites, &mut turn, build.clone()).is_err());
@@ -649,7 +667,7 @@ fn what_others_see_changes_only_with_the_words_it_was_asked_for_with() -> Result
         ("site", "public"),
     ];
     set(&mut turn, &task);
-    let opens = json!({"action": "public", "id": bay()["id"]});
+    let opens = json!({"action": "public", "site": bay()["id"]});
     run(&mut sites, &mut turn, opens).unwrap();
     let said = |sites: &Sites, turn: &Turn| sites.deliver(&turn.record, "Done.".into());
     let (reply, plan) = said(&sites, &turn);
@@ -674,7 +692,7 @@ fn what_others_see_changes_only_with_the_words_it_was_asked_for_with() -> Result
 fn what_only_the_user_sees_is_hosted_as_it_is_at_the_end() -> Result<()> {
     let mut turn = Turn::new(&[("demo/index.html", "Lights")])?;
     let mut sites = Sites::new(Vec::new(), String::new(), false);
-    let build = json!({"action": "build", "path": "demo"});
+    let build = json!({"action": "publish", "folder": "demo"});
     run(&mut sites, &mut turn, build).unwrap();
     turn.put("demo/index.html", "Brighter lights")?;
     turn.record.words_added();
@@ -706,7 +724,7 @@ fn the_question_which_site_never_hides_that_nothing_changed() -> Result<()> {
         run(
             &mut sites,
             &mut turn,
-            json!({"action": "public", "id": bay()["id"]})
+            json!({"action": "public", "site": bay()["id"]})
         )
         .is_err()
     );

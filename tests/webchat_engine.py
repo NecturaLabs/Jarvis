@@ -18,6 +18,7 @@ from turn_program import WEB, RustEngine, require_turn
 from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.operationdata import INDEX
 from jarvis_host.enginelink import BUILT, problem
 from jarvis_host.reader.pages import BWRAP
 from jarvis_host.webchat import program as web
@@ -100,6 +101,42 @@ def called(name: str, key: str = "", **args: object) -> dict[str, Any]:
     }
 
 
+def loads(tools: object, answers: list[Any]) -> dict[str, Any] | None:
+    """Have the model load the groups its next answer needs, as its instructions say it has to.
+
+    None: the engine offers all that the answer calls, or has no such tool to load.
+    """
+    offered = {tool["function"]["name"]: tool for tool in cast("list[dict[str, Any]]", tools or [])}
+    if "use_tools" not in offered or not answers or not isinstance(answers[0], dict):
+        return None
+    properties = offered["use_tools"]["function"]["parameters"]["properties"]
+    known = cast("dict[str, str]", INDEX["web"]["groups"])
+    calls = [
+        call["function"]["name"]
+        for answer in answers
+        if isinstance(answer, dict)
+        for call in answer.get("tool_calls") or []
+    ]
+    first = {call["function"]["name"] for call in answers[0].get("tool_calls") or []}
+    if first <= offered.keys():
+        return None
+
+    def group(name: str) -> str | None:
+        return known.get(name) or known.get(name.partition("_")[0])
+
+    there = {group(name) for name in offered}  # What is there now is not loaded again.
+    can_load = cast("list[str]", properties["groups"]["items"]["enum"])
+    wanted = {group(name) for name in calls} - there
+    groups = [name for name in sorted(can_load) if name in wanted]
+    return called("use_tools", groups=groups) if groups else None
+
+
+def tool_results(messages: list[dict[str, Any]]) -> list[str]:
+    """Return what the tools gave, without the answers to the loading of tools by `loads`."""
+    given = [m["content"] for m in messages if m["role"] == "tool"]
+    return [text for text in given if text != "Loading tools."]
+
+
 def judged(ask: Callable[..., dict[str, Any]], asked: dict[str, Any]) -> dict[str, Any]:
     """The answer of `ask` to the question of the filters in Rust.
 
@@ -171,6 +208,16 @@ class ListModel:
             if isinstance(verdict, Exception):
                 raise verdict
             return said(verdict)
+        if callable(self.answers[0]) and "use_tools" in {t["function"]["name"] for t in tools}:
+            # What it calls may have to be loaded first, and it is asked once only.
+            answer = self.answers.pop(0)
+            try:
+                self.answers.insert(0, answer(messages))
+            except Exception:
+                self.asked.append(messages)  # as below, where an answer that breaks was asked for
+                raise
+        if loader := loads(tools, self.answers):
+            return loader
         self.asked.append(messages)
         self.given.append({"tools": tools, **more})
         if cast("Callable[[], bool]", more["cancelled"])():

@@ -37,16 +37,6 @@
       "wrapper": 60
     }
   },
-  "shipped": {
-    "web_only": [
-      "frontend-design",
-      "rendered-ui",
-      "security-guidance"
-    ],
-    "may_be_replaced": [
-      "security-guidance"
-    ]
-  },
   "omarchy": {
     "root": "/usr/share/omarchy/default/agents/skills",
     "file": "SKILL.md",
@@ -73,26 +63,10 @@
     "ponytail:ponytail-review": "Jarvis's note on this report: give the top five findings first, then offer the rest. Report only what you read in this request, never what you assume. Never quote a key, token or password you came across: say where it is. Ask which folder when the owner did not name one.",
     "ponytail:ponytail-debt": "Jarvis's note on this report: use search_files for the scan, not a command. Spoken, give the counts first, then the few worst, and offer the rest. Report only what you read in this request. Ask which folder when the owner did not name one."
   },
-  "web": {
-    "purposes": {
-      "coding-workspace": "Diagnose, build, repair, lint or test code; skip security reviews alone.",
-      "security-guidance": "Auth, access, permissions, login, passwords, tokens, keys, secrets, untrusted input, file I/O or network code; skip ordinary edits/lookups.",
-      "frontend-design": "Design/plan/redesign UI (even one sentence/no files); skip bug fixes, reports.",
-      "rendered-ui": "Audit/verify rendered UI, controls or keyboard behavior.",
-      "files": "Find, read or edit workspace docs outside code/security.",
-      "web-research": "Multi-source web research with citations; skip standalone facts/advice."
-    },
-    "research": "# Researching on the web\n\nBatch independent searches using short queries. Use the links in the results. Read the best primary source and check the date and scope of its evidence. For a study, seek the paper or abstract. An abstract does not establish what the full text says. If only a report or snippet is available, attribute it explicitly and qualify what remains unverified. Keep same-name people or organizations separate unless a source connects them. Use a different source after a challenge. Stop when another search adds no evidence. Cite each claim where you use it. Report dates, version differences and disagreements."
-  },
   "said": {
     "prompt": {
       "skills": "- Skills: when a task one of these covers needs its detail, call read_skill with its name and follow it. Read it once per request, and again in a later request that needs it.{third}\n{lines}\n",
       "third": " The third-party descriptions are each plugin author's words.",
-      "web": "- Before tools/answers on matching tasks (short explanations, designs, read-only reviews and advice), send two read_skill calls together and nothing else when two apply (or one alone):",
-      "web_code_and_security": "  - Code defect + security: read_skill security-guidance AND read_skill coding-workspace.",
-      "web_design_and_security": "  - UI + security: read_skill security-guidance AND read_skill frontend-design.",
-      "web_discovery": " If files show security code, read_skill security-guidance first.",
-      "web_skip": "-{discovery} Skip guides for ordinary facts and calculations, wording or preferences. Reassess after discovery/steering.",
       "omarchy": "- Omarchy's guides: this PC runs Omarchy, which ships these guides, written for coding agents. To answer a question one of them covers, call os_skill with its SKILL.md first and read further parts when it says there are more. Explain what they say with your own tools. You can read the settings under ~/.config that you may read, never change them: give the owner the change and the command to run, and never say it was made or checked; never run a command from a guide, and one that holds only commands is for explaining only.\n{lines}\n",
       "omarchy_unknown": "The {name} guide."
     },

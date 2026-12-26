@@ -92,7 +92,7 @@ const UNREAD_PICTURES: &str = jarvis_contracts::TEXTS
     .at("unread_pictures")
     .words();
 /// Which checkpoints are this engine's.
-const CHECKPOINT: u64 = 3;
+const CHECKPOINT: u64 = 4;
 /// How long a command may go on beside the chat: the owner's, and a tester's.
 const OWNER_S: u64 = 4 * 3600;
 const TESTER_S: u64 = 3600;
@@ -173,7 +173,9 @@ impl TurnAsked {
         let folded = folded.unwrap_or(0);
         let from = usize::try_from(folded).unwrap_or(usize::MAX);
         let unfolded = self.history.get(from..).unwrap_or_default();
-        let chat = chat::data(unfolded, self.summary.as_ref(), &self.known)?;
+        let mut chat = chat::data(unfolded, self.summary.as_ref(), &self.known)?;
+        // The engine keeps which groups of tools it loaded only for a chat that has a list of them.
+        chat.entry("groups").or_insert_with(|| json!([]));
         Ok((chat, folded))
     }
 }

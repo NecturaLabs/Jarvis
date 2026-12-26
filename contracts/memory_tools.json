@@ -32,6 +32,7 @@
     "close": "Not run: long-term memory already holds something close. {step}",
     "close_above": "Not run: long-term memory already holds something close, shown above. {step}",
     "close_step": "To correct it, call memory_save again with replaces {id}; to keep both, call it again with separate true.",
+    "close_step_web": "To correct it, call remember again with id {id}; to keep both, call it again with separate true.",
     "nothing": "Long-term memory holds nothing yet, so no search of it finds anything, whatever the words. Do not search it again; go on without it.",
     "no_match": "Nothing in long-term memory mentions {query} ({count} kept).",
     "no_page": "Long-term memory has no page {page} ({count} kept).",

@@ -103,7 +103,7 @@ def test_the_skill_lists_it_counts_are_in_the_prompt(channel: app.Channel, tmp_p
 
     section = skill_lists(cfg, channel, registry)
 
-    assert section
+    assert ("read_skill" in section) == (channel == "voice")  # Jarvis Web reads its engine's guides
     assert section in app.system_prompt(cfg, channel, registry=registry)
 
 
