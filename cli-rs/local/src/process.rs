@@ -373,7 +373,8 @@ pub(crate) struct Way<'a> {
     /// It may hold a password.
     pub private: bool,
     pub limit: Duration,
-    /// Where it serves an app that others may open.
+    /// Where it serves an app that others may open, which only the sandbox of Linux lets them.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub port: Option<u16>,
 }
 

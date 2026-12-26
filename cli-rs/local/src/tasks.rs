@@ -362,7 +362,8 @@ impl Tasks {
         })
     }
 
-    /// Keeps what a command needs until it is over.
+    /// Keeps what a command needs until it is over: its sandbox, which only Linux has.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn holds(&self, id: &str, beside: Box<dyn Beside>) {
         let mut table = lock(&self.0.table);
         let task = table.tasks.iter_mut().find(|task| task.id == id);
