@@ -773,6 +773,21 @@ def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:
     assert "cargo test --locked --workspace --exclude jarvis-rs " in script
 
 
+def test_the_published_client_is_built_from_nothing_kept() -> None:
+    """Any job on `dev` can write a cache, so what users run is never linked from one."""
+    published = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
+    assert "rust-cache" not in published
+    assert "actions/cache" not in published
+
+
+def test_only_dev_or_a_run_by_hand_keeps_the_clients_built_dependencies() -> None:
+    checks = (WORKFLOW_DIR / "native-client.yml").read_text(encoding="utf-8")
+    kept = re.findall(r"^ +save-if: (.*)$", checks, re.MULTILINE)
+    by_ref = "(github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch')"
+    assert len(kept) == checks.count("rust-cache@")
+    assert set(kept) == {f"${{{{ matrix.part != 'program' && {by_ref} }}}}"}
+
+
 def test_web_client_builds_fetch_complete_history() -> None:
     workflow = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
     assert "github.run_number" not in workflow
