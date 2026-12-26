@@ -705,7 +705,9 @@ def test_each_part_of_the_host_programs_checks_is_run() -> None:
     # A step of a group that no job has would be skipped, which nobody would see.
     groups = re.search(r"^        group: \[(.*)\]$", text, re.MULTILINE)
     assert groups
-    assert set(groups[1].split(", ")) == set(re.findall(r"if: matrix\.group == '(\w+)'", text))
+    assert set(groups[1].split(", ")) == set(
+        re.findall(r"!cancelled\(\) && matrix\.group == '(\w+)' \}\}", text)
+    )
     parts = re.search(r"^        part: \[(.*)\]$", text, re.MULTILINE)
     assert parts
     assert parts[1].split(", ") == re.findall(r"^          (\w+)\)$", text, re.MULTILINE)

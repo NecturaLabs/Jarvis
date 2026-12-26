@@ -3332,7 +3332,7 @@
      "event": "tool_result",
      "op": "memory_search",
      "ok": true,
-     "text_sha256": "aaf0e2c5869a8537d3c63bf9c6c8e323f371a0297a8d326e944d98d7fc002e02",
+     "text_sha256": "7636e5b0a6c1f32f1ce1470cc61d492d28f3e863bfcf6471efd0d937db3f1750",
      "chars": 179,
      "via": "ask",
      "session": "str"

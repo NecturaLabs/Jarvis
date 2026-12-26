@@ -13,9 +13,10 @@ traps found along the way. Add a trap the moment it costs time.
 ### Reproduce a CI failure
 
 Open the failed job under **CI**. For example, reproduce partition 2 with
-`uv run python tools/run_tests.py --partition 2 3 --workers 4 --coverage --durations=10`.
+`uv run python tools/run_tests.py --partition 2 5 --workers 4 --coverage --durations=10`.
 The first number is one-based. Use the same commit because file sizes affect assignment.
-Each partition reports its slowest tests per worker. Only the combined data from all three
+A file that takes too long for one worker is shared among several (`PIECES` in `tools/run_tests.py`).
+Each partition reports its slowest tests per worker. Only the combined data from all five
 partitions can tell you whether the security coverage floor passed. The required
 **Lint, types and tests** job fails if a partition, the static checks or the Windows installer check
 fails or is skipped.

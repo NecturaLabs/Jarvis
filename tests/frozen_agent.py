@@ -7,6 +7,7 @@ process, and read the difference before it is committed.
 """
 
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -49,6 +50,20 @@ def _of_any_day(text: str) -> str:
     text = _VERSION.sub("Jarvis <version>", _GUIDES.sub("", text))
     # An hour from now may be tomorrow.
     return _DATE.sub("<date>", re.sub(r"\b(today|tomorrow)(?= at <time>)", "<day>", text))
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _digests_of_any_day(asked: object) -> dict[str, str]:
+    """The digest of each text the model was sent, with that of the text as it is on any day.
+
+    The audit log keeps a tool's result as a digest, and a saved memory says its day.
+    """
+    texts: list[str] = []
+    _each(asked, lambda text: texts.append(text) or text)
+    return {_digest(text): _digest(_of_any_day(text)) for text in texts}
 
 
 def sent(asked: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -172,7 +187,9 @@ class Left:
         """Return what this test left and what it is to leave, which a recording takes from it."""
         test = os.environ["PYTEST_CURRENT_TEST"].partition("::")[2].rpartition(" (")[0]
         read = json.loads(json.dumps(found))  # as the file has it
-        found = cast("dict[str, object]", _each(read, _of_any_day))
+        digests = _digests_of_any_day(read["asked"])
+        any_day = _each(read, lambda text: digests.get(text) or _of_any_day(text))
+        found = cast("dict[str, object]", any_day)
         if RECORDS:
             self._left[test] = found
             if not self._records:

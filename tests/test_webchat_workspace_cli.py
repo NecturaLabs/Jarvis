@@ -77,6 +77,7 @@ class WorkspaceServer:
     workspaces: FakeWorkspaces
     owner_profile: str
     owner_token: str
+    owner_cookie: str
     tester_a_profile: str
     tester_a_token: str
     tester_a_cookie: str
@@ -141,6 +142,7 @@ def _running(tmp_path: Path) -> Generator[WorkspaceServer]:
                 workspaces=workspaces,
                 owner_profile=owner.profile,
                 owner_token=tokens[0],
+                owner_cookie=cookies[0],
                 tester_a_profile=tester_a.profile,
                 tester_a_token=tokens[1],
                 tester_a_cookie=cookies[1],
@@ -488,8 +490,8 @@ def test_a_download_is_held_to_what_is_left_of_the_hour_before_it_starts(
         return usage.transferred(ws_server.tester_a_profile, "download")
 
     before = used()
-    route = "/gateway/v1/workspace/download"
-    with ws_server.cli(ws_server.tester_a_token) as client:
+    route = "/api/download"  # only the page gets a folder as a zip
+    with ws_server.page(ws_server.tester_a_cookie) as client:
         ask = {"format": "zip", "check": "1"}
         size = 200 + 2 * len("notes.txt") + 150  # the archive's own bytes count too
         assert client.get(route, params=ask).json() == {"files": 1, "bytes": size}
@@ -536,8 +538,11 @@ def test_a_zip_holds_what_any_computer_can_unpack(ws_server: WorkspaceServer) ->
     empty = {f"{number:0100}.txt" for number in range(50)}
     for name in empty:
         (root / name).touch()
-    route, zipped = "/gateway/v1/workspace/download", {"format": "zip"}
-    with ws_server.cli(ws_server.owner_token) as client:
+    zipped = {"format": "zip"}
+    with ws_server.cli(ws_server.owner_token) as computer:
+        assert computer.get("/gateway/v1/workspace/download", params=zipped).status_code == 400
+    route = "/api/download"
+    with ws_server.page(ws_server.owner_cookie) as client:
         size = client.get(route, params={**zipped, "check": "1"}).json()["bytes"]
         data = client.get(route, params=zipped).content
     assert size >= len(data)
