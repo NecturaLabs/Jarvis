@@ -748,6 +748,11 @@ def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
         "ubuntu-24.04",
         "windows-latest",
     }
+    text = (WORKFLOW_DIR / name).read_text(encoding="utf-8")
+    assert set(re.findall(r"bash cli-rs/[\w-]+\.sh (x86_64\S+)", text)) == {
+        "x86_64-unknown-linux-musl",
+        "x86_64-pc-windows-msvc",
+    }
 
 
 def test_every_part_of_the_clients_checks_runs_on_every_system() -> None:

@@ -628,8 +628,8 @@ chat.example.com and the backend at chat-api.example.com). Then the sign-in cook
 working across both names. Build the page with
 `python3 tools/webchat_site.py --api <backend origin> --page <page origin> --out <folder>`.
 The CLI & ACP page offers one command for the selected operating system. The
-[site build](playbook/testers.md#publish-a-cli-build) verifies and bundles all six
-native clients. On a new site, pass `--client-dir <folder>` with those binaries.
+[site build](playbook/testers.md#publish-a-cli-build) verifies and bundles every
+native client it offers. On a new site, pass `--client-dir <folder>` with those binaries.
 Later builds can fetch the pinned files from the live page with curl.
 
 Netlify supplies the public page origin automatically. Without a page origin the build

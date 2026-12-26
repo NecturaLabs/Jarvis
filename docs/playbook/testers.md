@@ -114,9 +114,16 @@ Use a full checkout. Publish only when that commit is the tip of `dev` and
 `git rev-list --count HEAD` exceeds the live build in `/cli/release.json`.
 Rebuilding the same commit keeps its number. Never replace a published build
 with different bytes under the same number. The site builder reads the number
-from every executable. Macs and ARM64 have no new builds for now: before the next
-release, take their three targets out of `TARGETS` in `tools/webchat_site.py`, out of
-`sha256.json` and the installers. Who has such a client keeps the build it has.
+from every executable.
+
+Macs and ARM64 have no new builds for now, and an installed client keeps the build it has. The live release still
+offers its three ARM64 files. The site takes files of one build only, so the next release drops these three:
+
+- Take them out of `TARGETS` in `tools/webchat_site.py` and out of `sha256.json`.
+- Let `install.sh.in` and `install.ps1.in` say that there is no build for that system.
+- Correct what names the systems: `README.md`, `docs/testers.md`, the page's `InstallClient.tsx` and
+  `tests/test_webchat_service.py`.
+
 Download both `web-*` artifacts from the same checked commit with
 `gh run download <run> --pattern 'web-*' --dir <folder>`. Put the executables
 in one directory. Record their SHA-256 digests by target in
