@@ -81,6 +81,40 @@ class HermeticError(Exception):
     """A test tried to leave its sandbox: the message says what was refused and how to fix it."""
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--piece",
+        action="append",
+        default=[],
+        metavar="FILE:NUMBER/OF",
+        help="run only this part of a file's tests (tools/run_tests.py shares a slow file so)",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    pieces: dict[str, set[tuple[int, int]]] = {}
+    for piece in config.getoption("--piece"):
+        file, _, part = piece.rpartition(":")
+        number, of = map(int, part.split("/"))
+        if not 1 <= number <= of:
+            raise pytest.UsageError(f"no such piece: {piece}")
+        pieces.setdefault(file, set()).add((number, of))
+    if not pieces:
+        return
+    # By name, so that every process shares them alike.
+    tests: dict[str, list[str]] = {}
+    for item in items:
+        tests.setdefault(item.nodeid.partition("::")[0], []).append(item.nodeid)
+    left_out = {
+        name
+        for file, chosen in pieces.items()
+        for place, name in enumerate(sorted(tests.get(file, ())))
+        if not any(place % of == number - 1 for number, of in chosen)
+    }
+    config.hook.pytest_deselected(items=[item for item in items if item.nodeid in left_out])
+    items[:] = [item for item in items if item.nodeid not in left_out]
+
+
 def _is_loopback(host: str) -> bool:
     if host in _LOOPBACK_NAMES:
         return True
