@@ -18,6 +18,9 @@ concurrency:
 
 env:
   JARVIS_WEB_RELEASE_ORIGIN: ${{ vars.JARVIS_WEB_RELEASE_ORIGIN }}
+  # As in the Native client workflow: what is kept of a build is found by these.
+  CARGO_INCREMENTAL: 0
+  RUST_TEST_THREADS: 1
 
 jobs:
   x86_64_unknown_linux_musl:
@@ -30,6 +33,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: cli-rs
+          shared-key: client-x86_64-unknown-linux-musl-release-${{ hashFiles('cli-rs/verify.sh') }} # which names the toolchain
+          cache-bin: false
+          save-if: false # the Native client workflow does, on `dev`
       - run: bash cli-rs/build-web.sh x86_64-unknown-linux-musl
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -49,6 +58,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: cli-rs
+          shared-key: client-aarch64-unknown-linux-musl-release-${{ hashFiles('cli-rs/verify.sh') }} # which names the toolchain
+          cache-bin: false
+          save-if: false # the Native client workflow does, on `dev`
       - run: bash cli-rs/build-web.sh aarch64-unknown-linux-musl
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -68,6 +83,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: cli-rs
+          shared-key: client-aarch64-apple-darwin-release-${{ hashFiles('cli-rs/verify.sh') }} # which names the toolchain
+          cache-bin: false
+          save-if: false # the Native client workflow does, on `dev`
       - run: bash cli-rs/build-web.sh aarch64-apple-darwin
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -87,6 +108,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: cli-rs
+          shared-key: client-x86_64-pc-windows-msvc-release-${{ hashFiles('cli-rs/verify.sh') }} # which names the toolchain
+          cache-bin: false
+          save-if: false # the Native client workflow does, on `dev`
       - run: bash cli-rs/build-web.sh x86_64-pc-windows-msvc
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -106,6 +133,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: cli-rs
+          shared-key: client-aarch64-pc-windows-msvc-release-${{ hashFiles('cli-rs/verify.sh') }} # which names the toolchain
+          cache-bin: false
+          save-if: false # the Native client workflow does, on `dev`
       - run: bash cli-rs/build-web.sh aarch64-pc-windows-msvc
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
