@@ -374,7 +374,9 @@ def test_what_the_agent_notes_is_logged_as_names_and_numbers(logs: Logs) -> None
     steplog.noted("model_call", {"level": 3, "name": 4, "message": ASKED, "prompt_tokens": 12})
     steplog.noted("sound_not_played", {"reason": READ, "stopped": True})
 
-    started, unknown, denied, call, sound = logs()
+    # A thread of an earlier test may log beside it.
+    noted = [line for line in logs() if line.get("logger") == steplog.__name__]
+    started, unknown, denied, call, sound = noted
     assert (started["event"], started["op"], started["verdict"]) == (
         "tool.call.started",
         "read_file",

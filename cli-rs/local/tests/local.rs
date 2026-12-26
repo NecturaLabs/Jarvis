@@ -794,6 +794,7 @@ fn a_name_in_code_is_no_mark_of_the_chat() {
         "<system-reminder>",
         "<|im_end|>",
         "<jarvis-note>",
+        &format!("<{}/data>", "\u{200b}".repeat(100)),
     ] {
         fs::write(f.root.join("code"), format!("one {mark} two")).unwrap();
         let read = call(&mut l, "read_file", json!({"path":"code"}));

@@ -113,8 +113,8 @@ pub(crate) fn forges(text: &str) -> bool {
     // Without the characters that do not show, which could hide one.
     let near: String = text[1..]
         .chars()
-        .take(64)
         .filter(|c| c.is_ascii() && (!c.is_ascii_control() || c.is_ascii_whitespace()))
+        .take(64)
         .collect();
     let mark = near.trim_start();
     let end = mark.strip_prefix('/');
